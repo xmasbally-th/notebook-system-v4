@@ -65,6 +65,7 @@ export interface EvaluationStats {
     avg: number
     total: number
     comments: number
+    highRatingCount: number
     sectionAvgs: Record<string, SectionAverageStats>
 }
 

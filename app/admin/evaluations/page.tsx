@@ -1,22 +1,23 @@
 'use client'
 
-import { useState, useMemo, useEffect, useDeferredValue } from 'react'
+import { useState, useMemo, useDeferredValue } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getSupabaseBrowserClient } from '@/lib/supabase-helpers'
 import AdminPageHeader from '@/components/admin/AdminPageHeader'
-import { CheckCircle, Clock } from 'lucide-react'
-import { format, subDays, startOfMonth, endOfDay, startOfDay, parseISO } from 'date-fns'
+import { Calendar, Download } from 'lucide-react'
+import { format, subDays, startOfMonth, endOfDay, startOfDay, parseISO, isValid } from 'date-fns'
 import dynamic from 'next/dynamic'
 
 import type {
-    TabType, PendingFilter, RatingFilter,
-    EvaluationItem, PendingLoan, DateRange, EvaluationStats
+    RatingFilter,
+    EvaluationItem,
+    DateRange,
+    EvaluationStats
 } from './types'
 
 import EvaluationStatsCards from './_components/EvaluationStatsCards'
 import EvaluationSectionAverages from './_components/EvaluationSectionAverages'
 import CompletedEvaluationsTab from './_components/CompletedEvaluationsTab'
-import PendingEvaluationsTab from './_components/PendingEvaluationsTab'
 import EvaluationFilterBar from './_components/EvaluationFilterBar'
 
 const EvaluationCharts = dynamic(() => import('@/components/admin/EvaluationCharts'), {
@@ -26,13 +27,18 @@ const EvaluationCharts = dynamic(() => import('@/components/admin/EvaluationChar
     ),
 })
 
+const EvaluationPDFExport = dynamic(() => import('./_components/EvaluationPDFExport'), {
+    ssr: false,
+    loading: () => <div className="h-9 w-32 bg-gray-100 rounded-xl animate-pulse" />,
+})
+
+type DatePreset = '7days' | '30days' | 'thisMonth' | 'allTime'
+
 export default function EvaluationsPage() {
     const [searchTerm, setSearchTerm] = useState('')
     const deferredSearchTerm = useDeferredValue(searchTerm)
     const [expandedRows, setExpandedRows] = useState<string[]>([])
-    const [activeTab, setActiveTab] = useState<TabType>('completed')
     const [showScoringInfo, setShowScoringInfo] = useState(false)
-    const [pendingFilter, setPendingFilter] = useState<PendingFilter>('mandatory')
     const [ratingFilter, setRatingFilter] = useState<RatingFilter>('all')
     const [dateRange, setDateRange] = useState<DateRange>({
         start: format(subDays(new Date(), 30), 'yyyy-MM-dd'),
@@ -41,29 +47,6 @@ export default function EvaluationsPage() {
     const [currentPage, setCurrentPage] = useState(1)
     const [pageSize, setPageSize] = useState(10)
 
-    // Reset pagination when filter states change
-    useEffect(() => {
-        setCurrentPage(1)
-    }, [deferredSearchTerm, ratingFilter, dateRange, activeTab, pendingFilter, pageSize])
-
-    // Fetch system config for cutoff date
-    const { data: systemConfig } = useQuery({
-        queryKey: ['admin-eval-config'],
-        queryFn: async () => {
-            const client = getSupabaseBrowserClient()
-            if (!client) return null
-
-            const { data } = await client
-                .from('system_config')
-                .select('evaluation_cutoff_date')
-                .single()
-
-            return data
-        }
-    })
-
-    const cutoffDate = (systemConfig as any)?.evaluation_cutoff_date || '2026-05-01'
-
     // Fetch completed evaluations within date range
     const { data: evaluations = [], isLoading } = useQuery<EvaluationItem[]>({
         queryKey: ['admin-evaluations', dateRange.start, dateRange.end],
@@ -71,8 +54,12 @@ export default function EvaluationsPage() {
             const client = getSupabaseBrowserClient()
             if (!client) return []
 
-            const startDate = startOfDay(parseISO(dateRange.start)).toISOString()
-            const endDate = endOfDay(parseISO(dateRange.end)).toISOString()
+            const parsedStart = parseISO(dateRange.start)
+            const parsedEnd = parseISO(dateRange.end)
+            if (!isValid(parsedStart) || !isValid(parsedEnd)) return []
+
+            const startDate = startOfDay(parsedStart).toISOString()
+            const endDate = endOfDay(parsedEnd).toISOString()
 
             const { data, error } = await client
                 .from('evaluations')
@@ -97,51 +84,17 @@ export default function EvaluationsPage() {
         }
     })
 
-    // Fetch pending evaluations (capped at 200 to prevent full table scan)
-    const { data: pendingEvaluations = [], isLoading: pendingLoading } = useQuery<PendingLoan[]>({
-        queryKey: ['admin-pending-evaluations'],
-        queryFn: async () => {
-            const client = getSupabaseBrowserClient()
-            if (!client) return []
-
-            const { data, error } = await client
-                .from('loanRequests')
-                .select(`
-                    id,
-                    created_at,
-                    updated_at,
-                    start_date,
-                    end_date,
-                    return_time,
-                    profiles!fk_loanrequests_profiles(id, first_name, last_name, email, avatar_url, user_type),
-                    equipment:equipment_id(name, equipment_number),
-                    evaluations(id)
-                `)
-                .eq('status', 'returned')
-                .order('updated_at', { ascending: false })
-                .limit(200)
-
-            if (error) {
-                console.error('Error fetching pending evaluations:', error)
-                return []
-            }
-
-            return ((data || []) as any[]).filter(
-                (loan) => !loan.evaluations || loan.evaluations.length === 0
-            ) as PendingLoan[]
-        }
-    })
-
     // Compute Stats from current fetched date range
     const stats: EvaluationStats = useMemo(() => {
         if (!evaluations.length) {
-            return { avg: 0, total: 0, comments: 0, sectionAvgs: {} }
+            return { avg: 0, total: 0, comments: 0, highRatingCount: 0, sectionAvgs: {} }
         }
 
         const total = evaluations.length
         const sum = evaluations.reduce((acc, curr) => acc + (curr.rating || 0), 0)
         const avg = sum / total
         const comments = evaluations.filter(e => e.suggestions && e.suggestions.trim().length > 0).length
+        const highRatingCount = evaluations.filter(e => e.rating >= 4).length
 
         const sectionAvgs = evaluations.reduce((acc: Record<string, { sum: number; count: number }>, curr) => {
             const details = curr.details || {}
@@ -180,23 +133,8 @@ export default function EvaluationsPage() {
             return acc
         }, {})
 
-        return { avg, total, comments, sectionAvgs }
+        return { avg, total, comments, highRatingCount, sectionAvgs }
     }, [evaluations])
-
-    // Split pending into mandatory (after cutoff) and old (before cutoff)
-    const { mandatoryPending, oldPending } = useMemo(() => {
-        const mandatory: PendingLoan[] = []
-        const old: PendingLoan[] = []
-        pendingEvaluations.forEach((loan) => {
-            const returnedDate = loan.updated_at?.split('T')[0] || ''
-            if (returnedDate >= cutoffDate) {
-                mandatory.push(loan)
-            } else {
-                old.push(loan)
-            }
-        })
-        return { mandatoryPending: mandatory, oldPending: old }
-    }, [pendingEvaluations, cutoffDate])
 
     const toggleExpand = (id: string) => {
         setExpandedRows(prev =>
@@ -204,8 +142,26 @@ export default function EvaluationsPage() {
         )
     }
 
+    const handleDateStartChange = (value: string) => {
+        if (!value) return
+        setDateRange(prev => ({
+            start: value,
+            end: value > prev.end ? value : prev.end
+        }))
+        setCurrentPage(1)
+    }
+
+    const handleDateEndChange = (value: string) => {
+        if (!value) return
+        setDateRange(prev => ({
+            start: value < prev.start ? value : prev.start,
+            end: value
+        }))
+        setCurrentPage(1)
+    }
+
     // Client-side quick filter presets
-    const handleSetDateRangePreset = (preset: '7days' | '30days' | 'thisMonth' | 'allTime') => {
+    const handleSetDateRangePreset = (preset: DatePreset) => {
         const end = new Date()
         let start = new Date()
         if (preset === '7days') {
@@ -222,6 +178,22 @@ export default function EvaluationsPage() {
             start: format(start, 'yyyy-MM-dd'),
             end: format(end, 'yyyy-MM-dd')
         })
+        setCurrentPage(1)
+    }
+
+    const handleSearchChange = (term: string) => {
+        setSearchTerm(term)
+        setCurrentPage(1)
+    }
+
+    const handleRatingFilterChange = (filter: RatingFilter) => {
+        setRatingFilter(filter)
+        setCurrentPage(1)
+    }
+
+    const handlePageSizeChange = (size: number) => {
+        setPageSize(size)
+        setCurrentPage(1)
     }
 
     // Filter evaluations by search term and score filter
@@ -309,25 +281,12 @@ export default function EvaluationsPage() {
         const url = URL.createObjectURL(blob)
         const link = document.createElement('a')
         link.href = url
-        link.setAttribute('download', `evaluations_export_${format(new Date(), 'yyyyMMdd_HHmm')}.csv`)
+        link.setAttribute('download', `evaluations_export_${dateRange.start}_to_${dateRange.end}.csv`)
         document.body.appendChild(link)
         link.click()
         document.body.removeChild(link)
+        URL.revokeObjectURL(url)
     }
-
-    const displayedPending = useMemo(() => {
-        const source = pendingFilter === 'mandatory' ? mandatoryPending : pendingEvaluations
-        const searchLower = deferredSearchTerm.toLowerCase()
-        return source.filter((loan) =>
-            !deferredSearchTerm || (
-                loan.profiles?.first_name?.toLowerCase().includes(searchLower) ||
-                loan.profiles?.last_name?.toLowerCase().includes(searchLower) ||
-                loan.profiles?.email?.toLowerCase().includes(searchLower) ||
-                loan.equipment?.name?.toLowerCase().includes(searchLower) ||
-                loan.equipment?.equipment_number?.toLowerCase().includes(searchLower)
-            )
-        )
-    }, [pendingEvaluations, mandatoryPending, pendingFilter, deferredSearchTerm])
 
     const formatDate = (date: string) => {
         return new Date(date).toLocaleDateString('th-TH', {
@@ -336,13 +295,7 @@ export default function EvaluationsPage() {
         })
     }
 
-    const formatDateShort = (date: string) => {
-        return new Date(date).toLocaleDateString('th-TH', {
-            day: 'numeric', month: 'short', year: 'numeric'
-        })
-    }
-
-    // Compute star distribution counts from all evaluations in date range
+    // Compute star distribution counts from evaluations in date range
     const { starDistribution, starTotal } = useMemo(() => {
         const counts: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 }
         if (!evaluations.length) return { starDistribution: counts, starTotal: 0 }
@@ -367,24 +320,84 @@ export default function EvaluationsPage() {
         return { starDistribution: counts, starTotal: baseEvaluations.length }
     }, [evaluations, deferredSearchTerm])
 
+    const presets: { label: string; value: DatePreset }[] = [
+        { label: '7 วัน', value: '7days' },
+        { label: '30 วัน', value: '30days' },
+        { label: 'เดือนนี้', value: 'thisMonth' },
+        { label: 'ทั้งหมด', value: 'allTime' },
+    ]
+
     return (
         <div className="space-y-6 animate-in fade-in duration-300">
             <AdminPageHeader
                 title="ผลการประเมินการใช้งาน"
-                subtitle="ดูคะแนนความพึงพอใจและข้อเสนอแนะจากผู้ใช้ระบบ"
+                subtitle="ดูคะแนนความพึงพอใจ ข้อเสนอแนะ และส่งออกรายงานตามช่วงเวลาที่กำหนด"
             />
+
+            {/* Date Range & Export Toolbar */}
+            <div className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-gray-200 flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center flex-wrap">
+                    <div className="flex items-center gap-2 text-gray-700">
+                        <Calendar className="w-4 h-4 text-blue-600" />
+                        <span className="text-sm font-semibold">ช่วงเวลาผลลัพธ์:</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <input
+                            type="date"
+                            aria-label="วันที่เริ่มต้น"
+                            value={dateRange.start}
+                            max={dateRange.end}
+                            onChange={(e) => handleDateStartChange(e.target.value)}
+                            className="px-3 py-1.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-gray-50/50"
+                        />
+                        <span className="text-gray-400 text-sm">ถึง</span>
+                        <input
+                            type="date"
+                            aria-label="วันที่สิ้นสุด"
+                            value={dateRange.end}
+                            min={dateRange.start}
+                            onChange={(e) => handleDateEndChange(e.target.value)}
+                            className="px-3 py-1.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-gray-50/50"
+                        />
+                    </div>
+                    <div className="flex gap-1.5 flex-wrap">
+                        {presets.map((btn) => (
+                            <button
+                                key={btn.value}
+                                type="button"
+                                onClick={() => handleSetDateRangePreset(btn.value)}
+                                className="px-2.5 py-1 text-xs border border-gray-200 rounded-lg hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-colors font-medium text-gray-600 bg-white"
+                            >
+                                {btn.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                    <EvaluationPDFExport
+                        evaluations={evaluations}
+                        dateRange={dateRange}
+                        isLoading={isLoading}
+                        buttonText="ส่งออก PDF"
+                    />
+                    <button
+                        type="button"
+                        onClick={handleExportCSV}
+                        disabled={filteredEvaluations.length === 0}
+                        className="flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium shadow-sm hover:shadow"
+                    >
+                        <Download className="w-4 h-4" />
+                        <span>ส่งออก CSV</span>
+                    </button>
+                </div>
+            </div>
 
             {/* 1. Stats Cards */}
-            <EvaluationStatsCards
-                stats={stats}
-                mandatoryCount={mandatoryPending.length}
-                oldCount={oldPending.length}
-                cutoffDate={cutoffDate}
-                formatDateShort={formatDateShort}
-            />
+            <EvaluationStatsCards stats={stats} />
 
             {/* 2. Charts Section */}
-            {activeTab === 'completed' && filteredEvaluations.length > 0 && (
+            {filteredEvaluations.length > 0 && (
                 <EvaluationCharts
                     evaluations={filteredEvaluations}
                     dateRange={dateRange}
@@ -400,92 +413,27 @@ export default function EvaluationsPage() {
                 setShowScoringInfo={setShowScoringInfo}
             />
 
-            {/* 4. Navigation Tabs */}
-            <div className="flex bg-gray-100 rounded-xl p-1 shadow-inner border border-gray-200/30">
-                <button
-                    onClick={() => setActiveTab('completed')}
-                    className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-200 ${
-                        activeTab === 'completed'
-                            ? 'bg-white text-blue-600 shadow-sm border border-gray-200/50'
-                            : 'text-gray-600 hover:text-gray-900 hover:bg-white/40'
-                    }`}
-                >
-                    <CheckCircle className="w-4 h-4" />
-                    ประเมินแล้ว
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                        activeTab === 'completed' ? 'bg-blue-100 text-blue-700' : 'bg-gray-200 text-gray-700'
-                    }`}>
-                        {filteredEvaluations.length}
-                    </span>
-                </button>
-                <button
-                    onClick={() => setActiveTab('pending')}
-                    className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-200 ${
-                        activeTab === 'pending'
-                            ? 'bg-orange-500 text-white shadow-sm'
-                            : 'text-gray-600 hover:text-gray-900 hover:bg-white/40'
-                    }`}
-                >
-                    <Clock className="w-4 h-4" />
-                    รอการประเมิน
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                        activeTab === 'pending'
-                            ? 'bg-white/20 text-white'
-                            : pendingEvaluations.length > 0
-                                ? 'bg-orange-100 text-orange-700'
-                                : 'bg-gray-200 text-gray-700'
-                    }`}>
-                        {displayedPending.length}
-                    </span>
-                </button>
-            </div>
-
-            {/* 5. Main Content Area */}
+            {/* 4. Completed Evaluations List */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
-                {/* Filters Ribbon */}
                 <EvaluationFilterBar
-                    activeTab={activeTab}
-                    dateRange={dateRange}
-                    setDateRange={setDateRange}
-                    handleSetDateRangePreset={handleSetDateRangePreset}
-                    handleExportCSV={handleExportCSV}
-                    hasCompletedEvaluations={filteredEvaluations.length > 0}
                     searchTerm={searchTerm}
-                    setSearchTerm={setSearchTerm}
+                    setSearchTerm={handleSearchChange}
                     ratingFilter={ratingFilter}
-                    setRatingFilter={setRatingFilter}
-                    pendingFilter={pendingFilter}
-                    setPendingFilter={setPendingFilter}
-                    mandatoryCount={mandatoryPending.length}
-                    totalPendingCount={pendingEvaluations.length}
+                    setRatingFilter={handleRatingFilterChange}
                     pageSize={pageSize}
-                    setPageSize={setPageSize}
+                    setPageSize={handlePageSizeChange}
                 />
 
-                {/* Tab Views */}
-                {activeTab === 'completed' ? (
-                    <CompletedEvaluationsTab
-                        evaluations={filteredEvaluations}
-                        isLoading={isLoading}
-                        currentPage={currentPage}
-                        pageSize={pageSize}
-                        setCurrentPage={setCurrentPage}
-                        expandedRows={expandedRows}
-                        toggleExpand={toggleExpand}
-                        formatDate={formatDate}
-                    />
-                ) : (
-                    <PendingEvaluationsTab
-                        pendingLoans={displayedPending}
-                        isLoading={pendingLoading}
-                        pendingFilter={pendingFilter}
-                        cutoffDate={cutoffDate}
-                        currentPage={currentPage}
-                        pageSize={pageSize}
-                        setCurrentPage={setCurrentPage}
-                        formatDateShort={formatDateShort}
-                    />
-                )}
+                <CompletedEvaluationsTab
+                    evaluations={filteredEvaluations}
+                    isLoading={isLoading}
+                    currentPage={currentPage}
+                    pageSize={pageSize}
+                    setCurrentPage={setCurrentPage}
+                    expandedRows={expandedRows}
+                    toggleExpand={toggleExpand}
+                    formatDate={formatDate}
+                />
             </div>
         </div>
     )
