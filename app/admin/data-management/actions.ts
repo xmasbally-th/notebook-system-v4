@@ -207,7 +207,7 @@ export async function safeSoftDeleteDataServer(ids: string[], dataType: DataType
                     table_name: tableName,
                     original_id: id,
                     data: originalData,
-                    created_by: auth.user!.id // Record which admin executed the delete
+                    deleted_by: auth.user!.id
                 })
 
             if (backupErr) {

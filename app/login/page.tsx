@@ -13,13 +13,9 @@ export const metadata = {
 async function fetchLogoUrl(): Promise<string | null> {
     try {
         const supabase = await createClient()
-        const { data } = await supabase
-            .from('system_config')
-            .select('document_logo_url')
-            .eq('id', 1)
-            .single()
-            
-        return data?.document_logo_url || null
+        const { data } = await supabase.rpc('get_public_system_config')
+        const logo = data && typeof data === 'object' && !Array.isArray(data) ? data.document_logo_url : null
+        return typeof logo === 'string' ? logo : null
     } catch (err) {
         console.error('Error fetching logo URL on server:', err)
         return null

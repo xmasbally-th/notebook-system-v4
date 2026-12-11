@@ -12,7 +12,6 @@ const PENDING_ROUTES = ['/pending-approval']
 const PROFILE_SETUP_ROUTES = ['/register/complete-profile', '/profile/setup']
 const ADMIN_ROUTES = ['/admin']
 const STAFF_ROUTES = ['/staff']
-const EQUIPMENT_ROUTES = ['/equipment']
 
 // Default export function - required by Next.js 16 proxy
 export async function middleware(request: NextRequest) {
@@ -66,19 +65,13 @@ export async function middleware(request: NextRequest) {
     const isProfileSetupRoute = PROFILE_SETUP_ROUTES.some(route => pathname.startsWith(route))
     const isAdminRoute = ADMIN_ROUTES.some(route => pathname.startsWith(route))
     const isStaffRoute = STAFF_ROUTES.some(route => pathname.startsWith(route))
-    const isEquipmentRoute = EQUIPMENT_ROUTES.some(route => pathname.startsWith(route))
-    const isEquipmentQr = /^\/eq\/[^/]+$/.test(pathname)
-    const qrReturn = isEquipmentQr ? pathname + request.nextUrl.search : null
+    const isEquipmentLink = /^\/(?:eq|equipment)\/[^/]+$/.test(pathname)
+    const equipmentReturn = isEquipmentLink ? pathname + request.nextUrl.search : null
     const returnPath = getAuthReturnPath(request.nextUrl.searchParams.get('redirect'))
-
-    // Equipment routes are public - no auth needed
-    if (isEquipmentRoute) {
-        return response
-    }
 
     // If no user and trying to access protected route, redirect to login
     if (!user && !isPublicRoute && !isPendingRoute) {
-        if (qrReturn) return redirect(withAuthReturn('/login', qrReturn))
+        if (equipmentReturn) return redirect(withAuthReturn('/login', equipmentReturn))
         const url = request.nextUrl.clone()
         url.pathname = '/login'
         return redirect(url)
@@ -98,7 +91,7 @@ export async function middleware(request: NextRequest) {
             .eq('id', user.id)
             .maybeSingle()
 
-        if (isEquipmentQr && (profileError || !profile)) {
+        if (isEquipmentLink && (profileError || !profile)) {
             return withAuthCookies(new NextResponse('ตรวจสอบบัญชีไม่ได้ กรุณาเปิดลิงก์ QR อีกครั้ง', {
                 status: 503,
                 headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -112,7 +105,7 @@ export async function middleware(request: NextRequest) {
             const isAdminUser = profile.role === 'admin'
             const isStaffUser = profile.role === 'staff'
 
-            if (isEquipmentQr && !isApproved) return redirect(withAuthReturn('/pending-approval', qrReturn))
+            if (isEquipmentLink && !isApproved) return redirect(withAuthReturn('/pending-approval', equipmentReturn))
 
             // If pending/rejected, redirect to pending-approval
             if ((isPending || isRejected) && !isPendingRoute && !isProfileSetupRoute) {

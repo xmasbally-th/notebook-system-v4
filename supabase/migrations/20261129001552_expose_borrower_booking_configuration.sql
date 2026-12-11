@@ -19,6 +19,7 @@ AS $$
     'break_start_time', config.break_start_time,
     'break_end_time', config.break_end_time,
     'closed_dates', config.closed_dates,
+    'document_logo_url', config.document_logo_url,
     'is_loan_system_active', COALESCE((to_jsonb(config)->>'is_loan_system_active')::boolean, true),
     'is_reservation_active', COALESCE((to_jsonb(config)->>'is_reservation_active')::boolean, true),
     'closed_days', CASE WHEN jsonb_typeof(to_jsonb(config)->'closed_days') = 'array'

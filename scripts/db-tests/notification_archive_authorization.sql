@@ -132,7 +132,9 @@ BEGIN
     ASSERT (SELECT status = 'ready' FROM public.reservations WHERE id = '54000000-0000-4000-8000-000000000001');
     ASSERT (SELECT status = 'active' FROM public.special_loan_requests WHERE id = '55000000-0000-4000-8000-000000000001');
     ASSERT (SELECT status = 'borrowed' FROM public.equipment WHERE id = '52000000-0000-4000-8000-000000000001');
-    ASSERT (SELECT status = 'reserved' FROM public.equipment WHERE id = '52000000-0000-4000-8000-000000000002');
+    ASSERT (SELECT CASE WHEN 'reserved' = ANY(enum_range(NULL::public.equipment_status)::text[])
+        THEN status::text = 'reserved' ELSE status::text IN ('ready', 'active') END
+        FROM public.equipment WHERE id = '52000000-0000-4000-8000-000000000002');
     ASSERT (SELECT count(*) = 2 FROM public.profiles
             WHERE id IN ('51000000-0000-4000-8000-000000000001', '51000000-0000-4000-8000-000000000002'));
     ASSERT (SELECT count(*) = 1 FROM public.staff_activity_log

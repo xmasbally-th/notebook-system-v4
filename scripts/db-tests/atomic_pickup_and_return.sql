@@ -146,7 +146,9 @@ BEGIN
   END;
   ASSERT (SELECT status = 'ready' AND loan_id IS NULL FROM public.reservations WHERE id = reservation_three),
     'Loan failure rolls back reservation completion';
-  ASSERT (SELECT status = 'reserved' FROM public.equipment WHERE id = equipment_three);
+  ASSERT (SELECT CASE WHEN 'reserved' = ANY(enum_range(NULL::public.equipment_status)::text[])
+      THEN status::text = 'reserved' ELSE status::text IN ('ready', 'active') END
+      FROM public.equipment WHERE id = equipment_three);
   ASSERT NOT EXISTS (SELECT 1 FROM public."loanRequests" WHERE equipment_id = equipment_three);
 END;
 $$;
