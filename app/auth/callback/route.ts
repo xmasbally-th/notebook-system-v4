@@ -7,11 +7,21 @@ import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 
+function getReturnUrl(next: string | null, origin: string): URL {
+    const home = new URL('/', origin)
+    if (!next?.startsWith('/') || next.startsWith('//') || next.includes('\\')) return home
+
+    try {
+        const destination = new URL(next, home)
+        return destination.origin === home.origin ? destination : home
+    } catch {
+        return home
+    }
+}
+
 export async function GET(request: Request) {
     const { searchParams, origin } = new URL(request.url)
     const code = searchParams.get('code')
-    // if "next" is in param, use it as the redirect URL
-    const next = searchParams.get('next') ?? '/'
 
     if (code) {
         const cookieStore = await cookies()
@@ -34,7 +44,7 @@ export async function GET(request: Request) {
         )
         const { error } = await supabase.auth.exchangeCodeForSession(code)
         if (!error) {
-            return NextResponse.redirect(`${origin}${next}`)
+            return NextResponse.redirect(getReturnUrl(searchParams.get('next'), origin))
         }
     }
 

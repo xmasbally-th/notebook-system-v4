@@ -68,6 +68,10 @@ export async function middleware(request: NextRequest) {
     if (!user && !isPublicRoute && !isPendingRoute) {
         const url = request.nextUrl.clone()
         url.pathname = '/login'
+        if (/^\/eq\/[^/]+$/.test(pathname)) {
+            url.search = ''
+            url.searchParams.set('redirect', pathname)
+        }
         return NextResponse.redirect(url)
     }
 
