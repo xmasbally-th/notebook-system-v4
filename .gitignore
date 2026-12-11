@@ -61,6 +61,11 @@ typings/
 .next/
 out/
 
+# Cloudflare Workers preview and build output
+.open-next/
+.wrangler/
+.dev.vars*
+
 # Production node_modules
 build/
 

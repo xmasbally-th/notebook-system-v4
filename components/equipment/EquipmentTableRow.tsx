@@ -3,7 +3,7 @@
 import React, { memo } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
-import { Clock, Check, Plus, AlertTriangle } from 'lucide-react'
+import { Clock } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Database } from '@/supabase/types'
 import { STATUS_CONFIG } from './equipment-status'
@@ -12,20 +12,14 @@ type Equipment = Database['public']['Tables']['equipment']['Row']
 
 interface EquipmentTableRowProps {
     item: Equipment
-    inCart: boolean
-    isAtLimit: boolean
     isUnavailable: boolean
     isRecent: boolean
-    onCartToggle: (item: Equipment, imageUrl: string) => void
 }
 
 function EquipmentTableRowComponent({
     item,
-    inCart,
-    isAtLimit,
     isUnavailable,
-    isRecent,
-    onCartToggle
+    isRecent
 }: EquipmentTableRowProps) {
     const images = Array.isArray(item.images) ? item.images : []
     const imageUrl = images.length > 0 ? (images[0] as string) : 'https://placehold.co/100x100?text=No+Image'
@@ -74,41 +68,16 @@ function EquipmentTableRowComponent({
                     {statusConfig.label}
                 </span>
             </td>
-            <td className="px-6 py-4">
-                <div className="flex items-center justify-center gap-2">
-                    {!isUnavailable ? (
-                        <button
-                            type="button"
-                            onClick={() => onCartToggle(item, imageUrl)}
-                            disabled={!inCart && isAtLimit}
-                            className={cn(
-                                "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors",
-                                inCart
-                                    ? "bg-green-600 text-white hover:bg-green-700"
-                                    : isAtLimit
-                                        ? "bg-gray-100 text-gray-400 cursor-not-allowed"
-                                        : "bg-blue-600 text-white hover:bg-blue-700"
-                            )}
-                        >
-                            {inCart ? (
-                                <>
-                                    <Check className="w-4 h-4" />
-                                    เลือกแล้ว
-                                </>
-                            ) : (
-                                <>
-                                    <Plus className="w-4 h-4" />
-                                    เลือก
-                                </>
-                            )}
-                        </button>
-                    ) : (
-                        <span className="inline-flex items-center gap-1 text-sm text-orange-500">
-                            <AlertTriangle className="w-3.5 h-3.5" />
-                            ไม่พร้อมยืม
-                        </span>
+            <td className="px-6 py-4 text-center">
+                <Link
+                    href={`/equipment/${item.id}`}
+                    className={cn(
+                        "inline-flex px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors",
+                        isUnavailable ? "bg-gray-100 text-gray-700 hover:bg-gray-200" : "bg-blue-600 text-white hover:bg-blue-700"
                     )}
-                </div>
+                >
+                    {isUnavailable ? 'ดูรายละเอียด' : 'จองล่วงหน้า'}
+                </Link>
             </td>
         </tr>
     )

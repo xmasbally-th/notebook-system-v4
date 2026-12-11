@@ -3,13 +3,12 @@
  */
 
 import { formatThaiDate } from '../formatThaiDate'
+import { writeCsvRows } from './csv'
 import {
     DataType,
     ExportFormat,
-    DateRange,
     PreviewData,
     RATE_LIMITS,
-    getTableName,
     getDataTypeLabel
 } from './dataHelpers'
 import { exportSystemDataServer, ExportOptions } from '../../app/admin/data-management/actions'
@@ -50,18 +49,16 @@ export async function exportData(options: ExportOptions): Promise<Blob> {
     }
 
     // CSV format
-    return createCSVBlob(records, options.dataType)
+    return createCSVBlob(records)
 }
 
-function createCSVBlob(records: any[], dataType: DataType): Blob {
+export function createCSVBlob(records: Record<string, unknown>[]): Blob {
     if (records.length === 0) {
         return new Blob(['ไม่มีข้อมูล'], { type: 'text/csv;charset=utf-8;' })
     }
 
-    const BOM = '\uFEFF'
-
     // Flatten nested objects for CSV
-    const flattenRecord = (record: any): Record<string, string> => {
+    const flattenRecord = (record: Record<string, unknown>): Record<string, string> => {
         const flat: Record<string, string> = {}
         for (const [key, value] of Object.entries(record)) {
             if (value === null || value === undefined) {
@@ -82,22 +79,10 @@ function createCSVBlob(records: any[], dataType: DataType): Blob {
 
     const flatRecords = records.map(flattenRecord)
     const headers = Object.keys(flatRecords[0])
-
-    const csvContent = [
-        headers.join(','),
-        ...flatRecords.map(row =>
-            headers.map(header => {
-                const cell = row[header] || ''
-                if (cell.includes(',') || cell.includes('\n') || cell.includes('"')) {
-                    return `"${cell.replace(/"/g, '""')}"`
-                }
-                return cell
-            }).join(',')
-        )
-    ].join('\n')
-
-    return new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' })
+    const rows = [headers, ...flatRecords.map(row => headers.map(header => row[header] ?? ''))]
+    return new Blob([writeCsvRows(rows)], { type: 'text/csv;charset=utf-8;' })
 }
+
 
 export function downloadBlob(blob: Blob, filename: string): void {
     const url = URL.createObjectURL(blob)

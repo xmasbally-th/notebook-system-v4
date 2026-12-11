@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
     X,
@@ -17,8 +17,9 @@ import {
     Hash,
     MousePointer2
 } from 'lucide-react'
-import { createSpecialLoan, checkSpecialLoanConflict } from '@/lib/specialLoans'
-import { getSupabaseCredentials } from '@/lib/supabase-helpers'
+import { createSpecialLoan } from '@/app/admin/special-loans/actions'
+import { checkSpecialLoanConflict } from '@/lib/specialLoans'
+import { getSupabaseBrowserClient } from '@/lib/supabase-helpers'
 
 interface Props {
     onClose: () => void
@@ -29,17 +30,13 @@ interface Profile {
     id: string
     first_name: string | null
     last_name: string | null
-    email: string
-    phone_number: string | null
-    user_type: string
+    email: string | null
 }
 
 interface Equipment {
     id: string
     equipment_number: string
-    name: string
-    status: string
-    equipment_type_id: string | null
+    status: string | null
 }
 
 interface EquipmentType {
@@ -61,6 +58,7 @@ export default function SpecialLoanForm({ onClose, onSuccess }: Props) {
     const [isSubmitting, setIsSubmitting] = useState(false)
     const [error, setError] = useState('')
     const [conflictIds, setConflictIds] = useState<string[]>([])
+    const requestId = useRef<string | null>(null)
 
     // New state for external borrower and selection mode
     const [borrowerType, setBorrowerType] = useState<'lecturer' | 'external'>('lecturer')
@@ -75,15 +73,14 @@ export default function SpecialLoanForm({ onClose, onSuccess }: Props) {
     const { data: lecturers = [] } = useQuery<Profile[]>({
         queryKey: ['lecturers'],
         queryFn: async () => {
-            const { url, key } = getSupabaseCredentials()
-            if (!url || !key) return []
+            const supabase = getSupabaseBrowserClient()
+            if (!supabase) return []
 
-            const response = await fetch(
-                `${url}/rest/v1/profiles?user_type=eq.lecturer&status=eq.approved&select=id,first_name,last_name,email,phone_number,user_type`,
-                { headers: { 'apikey': key, 'Authorization': `Bearer ${key}` } }
-            )
-            if (!response.ok) return []
-            return response.json()
+            const { data } = await supabase.from('profiles')
+                .select('id,first_name,last_name,email')
+                .eq('user_type', 'lecturer')
+                .eq('status', 'approved')
+            return data ?? []
         }
     })
 
@@ -91,15 +88,11 @@ export default function SpecialLoanForm({ onClose, onSuccess }: Props) {
     const { data: equipmentTypes = [] } = useQuery<EquipmentType[]>({
         queryKey: ['equipment-types'],
         queryFn: async () => {
-            const { url, key } = getSupabaseCredentials()
-            if (!url || !key) return []
+            const supabase = getSupabaseBrowserClient()
+            if (!supabase) return []
 
-            const response = await fetch(
-                `${url}/rest/v1/equipment_types?select=id,name,icon&order=name`,
-                { headers: { 'apikey': key, 'Authorization': `Bearer ${key}` } }
-            )
-            if (!response.ok) return []
-            return response.json()
+            const { data } = await supabase.from('equipment_types').select('id,name,icon').order('name')
+            return data ?? []
         }
     })
 
@@ -108,15 +101,15 @@ export default function SpecialLoanForm({ onClose, onSuccess }: Props) {
         queryKey: ['equipment-by-type', selectedTypeId],
         queryFn: async () => {
             if (!selectedTypeId) return []
-            const { url, key } = getSupabaseCredentials()
-            if (!url || !key) return []
+            const supabase = getSupabaseBrowserClient()
+            if (!supabase) return []
 
-            const response = await fetch(
-                `${url}/rest/v1/equipment?equipment_type_id=eq.${selectedTypeId}&status=eq.active&select=id,equipment_number,name,status,equipment_type_id&order=equipment_number`,
-                { headers: { 'apikey': key, 'Authorization': `Bearer ${key}` } }
-            )
-            if (!response.ok) return []
-            return response.json()
+            const { data }: { data: Equipment[] | null } = await supabase.from('equipment')
+                .select('id,equipment_number,status')
+                .eq('equipment_type_id', selectedTypeId)
+                .not('status', 'in', '(borrowed,maintenance,retired)')
+                .order('equipment_number')
+            return data?.filter(item => item.status === 'ready' || item.status === 'active') ?? []
         },
         enabled: !!selectedTypeId
     })
@@ -128,17 +121,19 @@ export default function SpecialLoanForm({ onClose, onSuccess }: Props) {
         return lecturers.filter(l =>
             (l.first_name?.toLowerCase().includes(query)) ||
             (l.last_name?.toLowerCase().includes(query)) ||
-            l.email.toLowerCase().includes(query)
+            l.email?.toLowerCase().includes(query)
         )
     }, [lecturers, borrowerSearch])
 
     // Selected borrower details
     const selectedBorrower = lecturers.find(l => l.id === selectedBorrowerId)
-    const selectedType = equipmentTypes.find(t => t.id === selectedTypeId)
 
     // Check conflicts when dates change
     const checkConflicts = async () => {
-        if (!loanDate || !returnDate || selectedEquipmentIds.length === 0) return
+        if (!loanDate || !returnDate || selectedEquipmentIds.length === 0) {
+            setConflictIds([])
+            return
+        }
 
         const conflicts: string[] = []
         for (const eqId of selectedEquipmentIds) {
@@ -191,7 +186,6 @@ export default function SpecialLoanForm({ onClose, onSuccess }: Props) {
         setError('')
 
         if (!selectedTypeId || selectedEquipmentIds.length === 0 || !loanDate || !returnDate || !purpose) {
-            console.log(selectedTypeId, selectedEquipmentIds.length, loanDate, returnDate, purpose)
             setError('กรุณากรอกข้อมูลให้ครบถ้วน')
             return
         }
@@ -211,32 +205,19 @@ export default function SpecialLoanForm({ onClose, onSuccess }: Props) {
             return
         }
 
-        // Check for conflicts
-        await checkConflicts()
-        if (conflictIds.length > 0) {
-            setError('มีอุปกรณ์บางรายการถูกจองหรือยืมในช่วงวันที่เลือก')
-            return
-        }
-
         setIsSubmitting(true)
 
         try {
-            const selectedEquipment = equipment.filter(e => selectedEquipmentIds.includes(e.id))
+            const submissionId = requestId.current ??= crypto.randomUUID()
             const result = await createSpecialLoan({
+                requestId: submissionId,
                 borrowerId: borrowerType === 'lecturer' ? selectedBorrowerId : undefined,
-                borrowerName: borrowerType === 'lecturer'
-                    ? `${selectedBorrower?.first_name || ''} ${selectedBorrower?.last_name || ''}`.trim()
-                    : externalBorrowerName,
-                borrowerPhone: borrowerType === 'lecturer'
-                    ? (selectedBorrower?.phone_number || undefined)
-                    : (externalBorrowerPhone || undefined),
+                externalBorrowerPhone: borrowerType === 'external' ? externalBorrowerPhone : undefined,
                 externalBorrowerName: borrowerType === 'external' ? externalBorrowerName : undefined,
                 externalBorrowerOrg: borrowerType === 'external' ? externalBorrowerOrg : undefined,
                 equipmentTypeId: selectedTypeId,
-                equipmentTypeName: selectedType?.name || '',
                 quantity: selectedEquipmentIds.length,
                 equipmentIds: selectedEquipmentIds,
-                equipmentNumbers: selectedEquipment.map(e => e.equipment_number),
                 loanDate,
                 returnDate,
                 purpose,
@@ -248,8 +229,8 @@ export default function SpecialLoanForm({ onClose, onSuccess }: Props) {
             } else {
                 setError(result.error || 'เกิดข้อผิดพลาด')
             }
-        } catch (err: any) {
-            setError(err?.message || 'เกิดข้อผิดพลาด')
+        } catch {
+            setError('เกิดข้อผิดพลาด')
         } finally {
             setIsSubmitting(false)
         }
@@ -267,7 +248,7 @@ export default function SpecialLoanForm({ onClose, onSuccess }: Props) {
                 </div>
 
                 {/* Form */}
-                <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 space-y-6">
+                <form id="special-loan-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 space-y-6">
                     {error && (
                         <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
                             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
@@ -646,7 +627,8 @@ export default function SpecialLoanForm({ onClose, onSuccess }: Props) {
                         ยกเลิก
                     </button>
                     <button
-                        onClick={handleSubmit}
+                        type="submit"
+                        form="special-loan-form"
                         disabled={isSubmitting}
                         className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
                     >

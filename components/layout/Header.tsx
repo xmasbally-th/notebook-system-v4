@@ -11,11 +11,10 @@ import { useEffect, useState, useTransition } from 'react'
 import UserNotificationBell from '@/components/ui/UserNotificationBell'
 import { useSystemConfig } from '@/hooks/useSystemConfig'
 import ThemeToggle from '@/components/ThemeToggle'
-import { extractEquipmentIdentifier } from '@/lib/qr-scan-resolver'
 import { getSupabaseBrowserClient } from '@/lib/supabase-helpers'
 
-const QrScannerModal = dynamic(
-    () => import('@/components/scanner/QrScannerModal'),
+const BorrowerEquipmentScanner = dynamic(
+    () => import('@/components/equipment/BorrowerEquipmentScanner'),
     { ssr: false }
 )
 
@@ -28,14 +27,6 @@ export default function Header() {
     const router = useRouter()
     const { data: systemConfig } = useSystemConfig()
 
-    const handleScanSuccess = (decodedText: string) => {
-        const target = extractEquipmentIdentifier(decodedText)
-        if (target) {
-            router.push(`/eq/${encodeURIComponent(target)}`)
-        } else {
-            setIsScannerOpen(false)
-        }
-    }
 
     useEffect(() => {
         const checkUser = async () => {
@@ -123,7 +114,7 @@ export default function Header() {
                                     type="button"
                                     onClick={() => setIsScannerOpen(true)}
                                     className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 rounded-lg transition-all shadow-2xs cursor-pointer"
-                                    title="สแกน QR Code บนตัวเครื่องเพื่อยืมทันที"
+                                    title="สแกน QR บนเครื่องเพื่อขอยืมวันนี้"
                                 >
                                     <Camera className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                                     <span>สแกน QR ยืมเครื่อง</span>
@@ -195,7 +186,7 @@ export default function Header() {
                                         className="flex items-center justify-center gap-2.5 w-full p-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl font-bold shadow-md active:scale-95 transition-all text-sm cursor-pointer"
                                     >
                                         <Camera className="w-5 h-5" />
-                                        <span>สแกน QR Code เพื่อยืมทันที</span>
+                                        <span>สแกน QR เพื่อขอยืมวันนี้</span>
                                     </button>
                                 </div>
                                 <Link
@@ -259,13 +250,7 @@ export default function Header() {
 
             {/* In-app QR Scanner Modal for Users */}
             {isScannerOpen && (
-                <QrScannerModal
-                    isOpen={isScannerOpen}
-                    onClose={() => setIsScannerOpen(false)}
-                    onScanSuccess={handleScanSuccess}
-                    title="สแกน QR Code บนตัวเครื่อง"
-                    subtitle="ส่องกล้องไปที่สติกเกอร์ QR Code บนเครื่องโน้ตบุ๊คเพื่อปลดล็อกการยืมทันที"
-                />
+                <BorrowerEquipmentScanner onClose={() => setIsScannerOpen(false)} />
             )}
         </header>
     )

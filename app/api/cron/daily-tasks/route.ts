@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { runDailyAutomation } from '@/lib/cron/dailyAutomation'
 
@@ -5,25 +6,22 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 async function handleCronRequest(request: Request) {
-    const authHeader = request.headers.get('authorization')
     const cronSecret = process.env.CRON_SECRET
-
-    // In production, if CRON_SECRET is configured, require Bearer token
-    if (cronSecret) {
-        if (!authHeader || authHeader !== `Bearer ${cronSecret}`) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-        }
+    if (!cronSecret?.trim()) {
+        return NextResponse.json({ error: 'Daily automation unavailable' }, { status: 503 })
+    }
+    const actual = createHash('sha256').update(request.headers.get('authorization') || '').digest()
+    const expected = createHash('sha256').update(`Bearer ${cronSecret}`).digest()
+    if (!timingSafeEqual(actual, expected)) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
     try {
         const result = await runDailyAutomation()
-        return NextResponse.json(result)
-    } catch (error: any) {
-        console.error('[API Cron Daily-Tasks] Error:', error)
-        return NextResponse.json(
-            { error: error?.message || 'Internal server error' },
-            { status: 500 }
-        )
+        return NextResponse.json(result, { status: result.success ? 200 : 500 })
+    } catch {
+        console.error('[daily-automation] Unhandled job failure')
+        return NextResponse.json({ error: 'Daily automation failed' }, { status: 500 })
     }
 }
 

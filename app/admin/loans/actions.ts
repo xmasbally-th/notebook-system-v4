@@ -1,7 +1,7 @@
 'use server'
 
 import { createAdminClient } from '@/lib/supabase/server'
-import { requireStaff } from '@/lib/auth-guard'
+import { requireAdmin, requireStaff } from '@/lib/auth-guard'
 import { revalidatePath } from 'next/cache'
 import {
     bulkLoanActionSchema,
@@ -10,6 +10,7 @@ import {
 import { notifyAndLog } from '@/lib/serverNotify'
 import { formatThaiDate } from '@/lib/formatThaiDate'
 import { getBookingConflictDetails } from '@/lib/domain'
+import type { ReturnLoanResult } from '@/supabase/types'
 
 // ─── Queries (used by Server Component) ──────────────────────────────────────
 
@@ -17,6 +18,7 @@ import { getBookingConflictDetails } from '@/lib/domain'
  * ดึงคำขอยืมทั้งหมด (ทุกสถานะ) สำหรับ Server Component
  */
 export async function getLoanRequests() {
+    if ((await requireAdmin()).error) return []
     const adminClient = createAdminClient()
     // order by status first then created_at ─ matches idx_loan_requests_status_created
     // ดึง pending+approved (active) ก่อน แล้วตามด้วย rejected+returned (historical)
@@ -45,6 +47,7 @@ export async function getLoanRequests() {
  * ดึงเฉพาะรายการที่กำลังยืมอยู่ (status = approved) สำหรับ Server Component
  */
 export async function getActiveLoans() {
+    if ((await requireAdmin()).error) return []
     const adminClient = createAdminClient()
     // idx_loan_requests_approved partial index covers status='approved' + end_date sort
     const { data, error } = await adminClient
@@ -94,12 +97,14 @@ export async function approveLoanRequests(loanIds: string[]) {
             equipment:equipment_id(id, status, name)
         `)
         .in('id', parsed.data.loanIds)
+        .eq('status', 'pending')
 
     if (checkError) {
         console.error('[approveLoanRequests] Concurrency check error:', checkError)
         return { error: checkError.message }
     }
-    console.log('[approveLoanRequests] Concurrency check passed, found loans:', requestedLoans?.length)
+    if (!requestedLoans?.length) return { error: 'ไม่พบคำขอที่ยังรออนุมัติ' }
+    console.log('[approveLoanRequests] Concurrency check passed, found loans:', requestedLoans.length)
 
     const unavailableItems = requestedLoans?.filter((loan: any) => loan.equipment?.status !== 'ready')
     if (unavailableItems && unavailableItems.length > 0) {
@@ -127,23 +132,24 @@ export async function approveLoanRequests(loanIds: string[]) {
         }
     }
 
-    // [HOTFIX] Ensure all borrowers' profiles are 'approved' before approving their loan requests.
-    // This prevents the 'USER_NOT_APPROVED' database trigger from rejecting the transaction
-    // for legacy users who were created before the auto-approve flow was introduced.
-    const userIds = requestedLoans?.map(l => l.user_id).filter(Boolean) || []
-    if (userIds.length > 0) {
-        await adminClient
-            .from('profiles')
-            .update({ status: 'approved' })
-            .in('id', userIds)
-            .eq('status', 'pending')
+    // Account approval remains a separate operation.
+    const borrowerIds = Array.from(new Set(requestedLoans.map(loan => loan.user_id)))
+    const { data: approvedBorrowers, error: borrowerError } = await adminClient
+        .from('profiles')
+        .select('id')
+        .in('id', borrowerIds)
+        .eq('status', 'approved')
+
+    if (borrowerError || approvedBorrowers?.length !== borrowerIds.length) {
+        return { error: 'กรุณาตรวจสอบว่าบัญชีผู้ยืมทั้งหมดได้รับการอนุมัติก่อนอนุมัติคำขอยืม' }
     }
 
     // 3. Update
     const { data: updatedLoans, error } = await adminClient
         .from('loanRequests')
         .update({ status: 'approved', approved_by: auth.user!.id })
-        .in('id', parsed.data.loanIds)
+        .in('id', requestedLoans.map(loan => loan.id))
+        .eq('status', 'pending')
         .select(`
             id,
             user_id,
@@ -154,6 +160,7 @@ export async function approveLoanRequests(loanIds: string[]) {
         `)
 
     if (error) return { error: error.message }
+    if (!updatedLoans?.length) return { error: 'คำขอถูกดำเนินการแล้ว กรุณาโหลดข้อมูลใหม่' }
 
     // 4. Get staff role for activity log
     const { data: staffProfile } = await adminClient
@@ -205,7 +212,7 @@ export async function approveLoanRequests(loanIds: string[]) {
     }
 
     revalidatePath('/admin/loans')
-    return { success: true, count: parsed.data.loanIds.length }
+    return { success: true, count: updatedLoans.length, updatedIds: updatedLoans.map(loan => loan.id) }
 }
 
 /**
@@ -228,6 +235,7 @@ export async function rejectLoanRequests(loanIds: string[]) {
         .from('loanRequests')
         .update({ status: 'rejected', approved_by: auth.user!.id })
         .in('id', parsed.data.loanIds)
+        .eq('status', 'pending')
         .select(`
             id,
             user_id,
@@ -236,6 +244,7 @@ export async function rejectLoanRequests(loanIds: string[]) {
         `)
 
     if (error) return { error: error.message }
+    if (!updatedLoans?.length) return { error: 'ไม่พบคำขอที่ยังรอพิจารณา' }
 
     // 4. Get staff role
     const { data: staffProfile } = await adminClient
@@ -283,14 +292,10 @@ export async function rejectLoanRequests(loanIds: string[]) {
     }
 
     revalidatePath('/admin/loans')
-    return { success: true, count: parsed.data.loanIds.length }
+    return { success: true, count: updatedLoans.length, updatedIds: updatedLoans.map(loan => loan.id) }
 }
 
-/**
- * บันทึกการรับคืนอุปกรณ์
- * - อัปเดต loanRequest → status: returned
- * - อัปเดต equipment → status: active หรือ maintenance
- */
+/** บันทึกการรับคืนอุปกรณ์และอัปเดตสถานะอุปกรณ์ในธุรกรรมเดียว */
 export async function processReturn(
     loanId: string,
     equipmentId: string,
@@ -303,93 +308,31 @@ export async function processReturn(
         return { error: parsed.error.issues[0]?.message || 'ข้อมูลไม่ถูกต้อง' }
     }
 
-    // 2. Auth Guard
-    const auth = await requireStaff()
-    if (auth.error) return { error: auth.error }
+    const { user, profile, error: authError } = await requireStaff()
+    if (authError || !user || !profile) return { error: authError || 'ไม่มีสิทธิ์ดำเนินการ' }
 
-    const adminClient = createAdminClient()
-
-    // 3. Update loan → returned
-    const { data: updatedLoan, error: loanError } = await adminClient
-        .from('loanRequests')
-        .update({
-            status: 'returned',
-            returned_at: new Date().toISOString(),
-            return_condition: parsed.data.condition,
-            return_notes: parsed.data.notes ?? null,
+    const { data: loan, error } = await createAdminClient()
+        .rpc('return_loan_atomic', {
+            p_loan_id: parsed.data.loanId,
+            p_equipment_id: parsed.data.equipmentId,
+            p_condition: parsed.data.condition,
+            p_notes: parsed.data.notes ?? null,
+            p_source: 'admin',
+            p_actor_id: user.id,
         })
-        .eq('id', parsed.data.loanId)
-        .select(`
-            id,
-            user_id,
-            equipment:equipment_id(name, equipment_number),
-            profiles!fk_loanrequests_profiles(user_id, first_name, last_name)
-        `)
         .single()
+        .overrideTypes<ReturnLoanResult, { merge: false }>()
 
-    if (loanError) return { error: loanError.message }
-
-    // 4. Update equipment status
-    const newEquipmentStatus = parsed.data.condition === 'good' ? 'ready' : 'maintenance'
-    const { error: equipError } = await adminClient
-        .from('equipment')
-        .update({ status: newEquipmentStatus })
-        .eq('id', parsed.data.equipmentId)
-
-    if (equipError) {
-        console.warn('[processReturn] equipment status update failed:', equipError.message)
-        // ไม่ return error เพราะ loan ถูกบันทึกสำเร็จแล้ว
+    if (error || !loan) {
+        if (error?.code === 'P0002') return { error: 'ไม่พบข้อมูลการยืม' }
+        if (error?.code === '42501') return { error: 'ไม่มีสิทธิ์ดำเนินการ' }
+        if (error?.code === 'PT409') return { error: error.message }
+        console.error('[processReturn] RPC failed', error?.code)
+        return { error: 'เกิดข้อผิดพลาดในการดำเนินการ' }
     }
-
-    // 5. Get staff role
-    const { data: staffProfile } = await adminClient
-        .from('profiles')
-        .select('role')
-        .eq('id', auth.user!.id)
-        .single()
-    const staffRole = (staffProfile?.role as 'staff' | 'admin') ?? 'staff'
-
-    // 6. Notify + Log (parallel)
-    const loanData = updatedLoan as any
-    const equipmentName = loanData?.equipment?.name || ''
-    const equipmentNumber = loanData?.equipment?.equipment_number || ''
-    const borrowerName = `${loanData?.profiles?.first_name || ''} ${loanData?.profiles?.last_name || ''}`.trim()
-    const studentId = loanData?.profiles?.user_id
-    const conditionLabel = parsed.data.condition === 'good' ? 'ปกติ' : parsed.data.condition === 'damaged' ? 'ชำรุด' : 'อุปกรณ์ไม่ครบ'
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
-
-    await notifyAndLog({
-        eventKey: 'loan_returned',
-        discordMessage:
-            `${parsed.data.condition === 'good' ? '✅' : '⚠️'} **คืนอุปกรณ์ (Admin)**\n\n` +
-            `📦 **อุปกรณ์:** ${equipmentName} (${equipmentNumber})\n` +
-            `👤 **ผู้ยืม:** ${borrowerName}\n` +
-            `🛠 **สภาพ:** ${conditionLabel}\n` +
-            `${notes ? `📝 **หมายเหตุ:** ${notes}\n` : ''}` +
-            `👑 **บันทึกโดย:** Admin\n` +
-            `🔗 [ดูรายการยืมของฉัน](${appUrl}/my-loans)`,
-        discordType: parsed.data.condition === 'good' ? 'loan' : 'maintenance',
-        welpruUserIds: studentId ? [studentId] : [],
-        welpruVariables: { equipment: equipmentName, borrower: borrowerName },
-        welpruLink: `${appUrl}/my-loans`,
-        activity: {
-            staffId: auth.user!.id,
-            staffRole,
-            actionType: 'mark_returned',
-            targetType: 'loan',
-            targetId: parsed.data.loanId,
-            targetUserId: loanData?.user_id,
-            isSelfAction: loanData?.user_id === auth.user!.id,
-            details: {
-                condition: parsed.data.condition,
-                notes: parsed.data.notes,
-                equipment_name: equipmentName,
-                equipment_number: equipmentNumber,
-            },
-        },
-    })
 
     revalidatePath('/admin/loans')
     revalidatePath('/admin')
-    return { success: true, condition: parsed.data.condition }
+
+    return { success: true, condition: loan.return_condition }
 }

@@ -2,24 +2,15 @@
 
 import React, { useState, useMemo, useEffect, useCallback, startTransition } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
-import dynamic from 'next/dynamic'
 import { useQuery } from '@tanstack/react-query'
 import { Search, Package } from 'lucide-react'
 import { useEquipment } from '@/hooks/useEquipment'
 import { useRecentlyBorrowed, isRecentlyBorrowed, sortByRecentlyBorrowed } from '@/hooks/useRecentlyBorrowed'
 import { Database } from '@/supabase/types'
 import { supabase } from '@/lib/supabase/client'
-import { CartProvider, useCart } from '@/components/cart/CartContext'
-import CartButton from '@/components/cart/CartButton'
 import EquipmentFilterBar from './EquipmentFilterBar'
 import EquipmentTableRow from './EquipmentTableRow'
 import EquipmentGridCard from './EquipmentGridCard'
-
-// Dynamic import: CartDrawer loaded only when user opens it
-const CartDrawer = dynamic(
-    () => import('@/components/cart/CartDrawer'),
-    { ssr: false }
-)
 
 type Equipment = Database['public']['Tables']['equipment']['Row']
 type EquipmentType = {
@@ -32,7 +23,7 @@ interface EquipmentListWithFiltersProps {
     equipmentTypes: EquipmentType[]
 }
 
-function EquipmentListContent({ equipmentTypes }: EquipmentListWithFiltersProps) {
+export default function EquipmentListWithFilters({ equipmentTypes }: EquipmentListWithFiltersProps) {
     const searchParams = useSearchParams()
     const router = useRouter()
 
@@ -41,7 +32,6 @@ function EquipmentListContent({ equipmentTypes }: EquipmentListWithFiltersProps)
     const [debouncedSearch, setDebouncedSearch] = useState('')
     const [selectedTypeId, setSelectedTypeId] = useState<string | null>(null)
     const [selectedStatus, setSelectedStatus] = useState<string>('all')
-    const [isCartOpen, setIsCartOpen] = useState(false)
     const [currentPage, setCurrentPage] = useState(1)
     const [pageSize, setPageSize] = useState(10)
 
@@ -78,7 +68,6 @@ function EquipmentListContent({ equipmentTypes }: EquipmentListWithFiltersProps)
     })
 
     const { data: recentlyBorrowed = [] } = useRecentlyBorrowed()
-    const { isInCart, addItem, removeItem, isAtLimit } = useCart()
 
     // Fast O(1) Set lookup for active loan equipment IDs
     const { data: activeLoanEquipmentIdSet = new Set<string>() } = useQuery({
@@ -152,19 +141,6 @@ function EquipmentListContent({ equipmentTypes }: EquipmentListWithFiltersProps)
         router.replace('/equipment')
     }, [router])
 
-    const handleCartToggle = useCallback((item: Equipment, imageUrl: string) => {
-        if (isInCart(item.id)) {
-            removeItem(item.id)
-        } else {
-            addItem({
-                id: item.id,
-                name: item.name,
-                equipment_number: item.equipment_number,
-                imageUrl,
-            })
-        }
-    }, [isInCart, removeItem, addItem])
-
     // View: Category Selection (when no filters active)
     if (!shouldFetch) {
         return (
@@ -207,9 +183,6 @@ function EquipmentListContent({ equipmentTypes }: EquipmentListWithFiltersProps)
                     </div>
                 </div>
 
-                {/* Cart Button & Drawer */}
-                <CartButton onClick={() => setIsCartOpen(true)} />
-                <CartDrawer isOpen={isCartOpen} onClose={() => setIsCartOpen(false)} />
             </div>
         )
     }
@@ -223,7 +196,6 @@ function EquipmentListContent({ equipmentTypes }: EquipmentListWithFiltersProps)
                     <div className="h-10 flex-1 bg-gray-200 rounded-lg animate-pulse" />
                 </div>
                 <div className="h-64 bg-white rounded-xl border border-gray-200 animate-pulse" />
-                <CartButton onClick={() => setIsCartOpen(true)} />
             </div>
         )
     }
@@ -296,25 +268,21 @@ function EquipmentListContent({ equipmentTypes }: EquipmentListWithFiltersProps)
                                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">หมายเลขครุภัณฑ์</th>
                                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ยี่ห้อ/รุ่น</th>
                                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">สถานะ</th>
-                                    <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">เลือก</th>
+                                    <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">การจอง</th>
                                 </tr>
                             </thead>
                             <tbody className="bg-white divide-y divide-gray-200">
                                 {paginatedItems.map((item) => {
                                     const canBorrow = item.status === 'ready' || item.status === 'active'
                                     const isUnavailable = !canBorrow || activeLoanEquipmentIdSet.has(item.id)
-                                    const inCart = isInCart(item.id)
                                     const isRecent = isRecentlyBorrowed(item.id, recentlyBorrowed)
 
                                     return (
                                         <EquipmentTableRow
                                             key={item.id}
                                             item={item}
-                                            inCart={inCart}
-                                            isAtLimit={isAtLimit}
                                             isUnavailable={isUnavailable}
                                             isRecent={isRecent}
-                                            onCartToggle={handleCartToggle}
                                         />
                                     )
                                 })}
@@ -327,18 +295,14 @@ function EquipmentListContent({ equipmentTypes }: EquipmentListWithFiltersProps)
                         {paginatedItems.map((item) => {
                             const canBorrow = item.status === 'ready' || item.status === 'active'
                             const isUnavailable = !canBorrow || activeLoanEquipmentIdSet.has(item.id)
-                            const inCart = isInCart(item.id)
                             const isRecent = isRecentlyBorrowed(item.id, recentlyBorrowed)
 
                             return (
                                 <EquipmentGridCard
                                     key={item.id}
                                     item={item}
-                                    inCart={inCart}
-                                    isAtLimit={isAtLimit}
                                     isUnavailable={isUnavailable}
                                     isRecent={isRecent}
-                                    onCartToggle={handleCartToggle}
                                 />
                             )
                         })}
@@ -410,19 +374,6 @@ function EquipmentListContent({ equipmentTypes }: EquipmentListWithFiltersProps)
                     </div>
                 </div>
             )}
-
-            {/* Cart Button & Drawer */}
-            <CartButton onClick={() => setIsCartOpen(true)} />
-            <CartDrawer isOpen={isCartOpen} onClose={() => setIsCartOpen(false)} />
         </div>
-    )
-}
-
-// Wrapper component with CartProvider
-export default function EquipmentListWithFilters({ equipmentTypes }: EquipmentListWithFiltersProps) {
-    return (
-        <CartProvider>
-            <EquipmentListContent equipmentTypes={equipmentTypes} />
-        </CartProvider>
     )
 }

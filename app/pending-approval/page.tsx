@@ -1,16 +1,19 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import PendingApprovalClient from './PendingApprovalClient'
+import { getAuthReturnPath, withAuthReturn } from '@/lib/auth-return'
+import { hasRegistrationContact, isBorrowerType } from '@/lib/borrower-type'
 
 export const metadata = {
     title: 'รอการอนุมัติ | ระบบยืม-คืนพัสดุและครุภัณฑ์ออนไลน์',
 }
 
-export default async function PendingApprovalPage() {
+export default async function PendingApprovalPage({ searchParams }: { searchParams: Promise<{ redirect?: string }> }) {
+    const returnPath = getAuthReturnPath((await searchParams).redirect)
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     
-    if (!user) redirect('/login')
+    if (!user) redirect(withAuthReturn('/login', returnPath))
     
     // Fetch profile on server — no client waterfall
     const { data: profile } = await supabase
@@ -19,11 +22,10 @@ export default async function PendingApprovalPage() {
         .eq('id', user.id)
         .single()
     
-    // If profile doesn't exist or is missing essential details (department, phone, or student/staff id),
-    // redirect to complete profile so user can submit their details and notify admin.
-    const isProfileIncomplete = !profile || !profile.department_id || !profile.phone_number || !profile.user_id
-    if (isProfileIncomplete) redirect('/register/complete-profile')
-    if (profile.status === 'approved') redirect('/')
+    const hasTypeSubmission = profile && [profile.user_type, profile.pending_user_type, profile.rejected_user_type].some(isBorrowerType)
+    const isProfileIncomplete = !profile || !hasRegistrationContact(profile) || !hasTypeSubmission
+    if (isProfileIncomplete) redirect(withAuthReturn('/register/complete-profile', returnPath))
+    if (profile.status === 'approved') redirect(profile.user_type ? returnPath || '/' : '/profile')
     
-    return <PendingApprovalClient initialProfile={profile} />
+    return <PendingApprovalClient initialProfile={profile} returnPath={returnPath} />
 }

@@ -3,6 +3,10 @@
 import { createClient } from '@/lib/supabase/server'
 import { sendDiscordNotification } from '@/lib/notifications'
 import { formatThaiDate, formatThaiDateTime } from '@/lib/formatThaiDate'
+import { requireStaff } from '@/lib/auth-guard'
+import { formatBangkokDate, formatLoanReturnTime, getLoanDaysOverdue } from '@/lib/domain/loan-deadline'
+import { recordLoanReminder } from '@/lib/loan-reminders'
+import { z } from 'zod'
 import {
     notifyReservationSchema,
     notifyReservationStatusSchema,
@@ -188,21 +192,29 @@ ${notes ? `📝 **หมายเหตุ:** ${notes}` : ''}
 }
 
 // Notify Overdue Loan Reminder
-export async function notifyOverdueLoan(loanId: string, daysOverdue: number) {
+export async function notifyOverdueLoan(loanId: string) {
+    if (!z.string().uuid().safeParse(loanId).success) {
+        return { success: false, error: 'รหัสรายการยืมไม่ถูกต้อง' }
+    }
+    const { error: authError } = await requireStaff()
+    if (authError) return { success: false, error: authError }
+
     try {
         const supabase = await createClient()
 
-        // Fetch loan details
-        const { data: loan } = await supabase
+        const { data: loan, error } = await supabase
             .from('loanRequests')
-            .select('*, profiles!fk_loanrequests_profiles(id, first_name, last_name, email, phone_number, user_id), equipment(name, equipment_number)')
+            .select('id, user_id, end_date, return_time, last_reminder_at, profiles!fk_loanrequests_profiles(first_name, last_name, email, user_id), equipment(name, equipment_number)')
             .eq('id', loanId)
-            .single()
+            .eq('status', 'approved')
+            .maybeSingle()
 
-        if (!loan) {
+        if (error) throw error
+        const now = new Date()
+        const daysOverdue = loan ? getLoanDaysOverdue(loan, now) : 0
+        if (!loan || !daysOverdue) {
             return { success: false, error: 'ไม่พบรายการยืมค้างส่ง' }
         }
-
         const profile = loan.profiles as any
         const equipment = loan.equipment as any
         const fullName = `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim()
@@ -210,19 +222,12 @@ export async function notifyOverdueLoan(loanId: string, daysOverdue: number) {
         const equipmentNumber = equipment?.equipment_number || 'ไม่ระบุ'
         const studentWelpruId = profile?.user_id // LPUR ID if exists
         
-        // 1. Create System Notification for User in DB
-        const { error: notifError } = await supabase
-            .from('notifications')
-            .insert({
-                user_id: profile.id,
-                type: 'loan_overdue',
-                title: 'แจ้งเตือน: เลยกำหนดคืนอุปกรณ์ ⚠️',
-                message: `อุปกรณ์ ${equipmentName} (${equipmentNumber}) เลยกำหนดส่งคืนมาแล้ว ${daysOverdue} วัน กรุณานำส่งคืนที่เคาน์เตอร์บริการโดยด่วนที่สุด`,
-                related_entity_id: loanId
-            })
-            
-        if (notifError) {
-            console.error('Error creating database notification:', notifError.message)
+        if (!await recordLoanReminder(supabase, loan, now, {
+            type: 'loan_overdue',
+            title: 'แจ้งเตือน: เลยกำหนดคืนอุปกรณ์ ⚠️',
+            message: `อุปกรณ์ ${equipmentName} (${equipmentNumber}) เลยกำหนดส่งคืนมาแล้ว ${daysOverdue} วัน กรุณานำส่งคืนที่เคาน์เตอร์บริการโดยด่วนที่สุด`,
+        })) {
+            return { success: false, error: 'รายการยืมเปลี่ยนแปลงแล้ว กรุณาโหลดข้อมูลใหม่' }
         }
 
         // 2. WeLPRU & Discord notification using notifyAndLog helper
@@ -234,7 +239,7 @@ export async function notifyOverdueLoan(loanId: string, daysOverdue: number) {
 👤 **ผู้ยืม:** ${fullName}
 📧 **อีเมล:** ${profile?.email || '-'}
 📦 **อุปกรณ์:** ${equipmentName} (${equipmentNumber})
-📅 **กำหนดคืนเดิม:** ${formatThaiDate(loan.end_date)}
+📅 **กำหนดคืนเดิม:** ${formatBangkokDate(loan.end_date)} เวลา ${formatLoanReturnTime(loan.return_time)} น.
 ⏰ **เลยกำหนดสะสม:** \`${daysOverdue} วัน\`
 
 🔗 [ตรวจสอบประวัติยืมคืน](${appUrl}/my-loans)
@@ -251,9 +256,9 @@ export async function notifyOverdueLoan(loanId: string, daysOverdue: number) {
         })
 
         return { success: true }
-    } catch (error: any) {
+    } catch (error) {
         console.error('Error notifying overdue loan:', error)
-        return { success: false, error: error.message }
+        return { success: false, error: 'บันทึกการแจ้งเตือนไม่สำเร็จ กรุณาลองใหม่' }
     }
 }
 

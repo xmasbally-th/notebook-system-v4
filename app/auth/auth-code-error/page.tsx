@@ -2,10 +2,11 @@
 
 import Link from 'next/link'
 import { AlertTriangle, RefreshCw, ArrowLeft } from 'lucide-react'
+import { withAuthReturn } from '@/lib/auth-return'
 
 export default function AuthCodeErrorPage() {
     const handleRetry = () => {
-        window.location.href = '/login'
+        window.location.href = withAuthReturn('/login', new URLSearchParams(window.location.search).get('redirect'))
     }
 
     return (

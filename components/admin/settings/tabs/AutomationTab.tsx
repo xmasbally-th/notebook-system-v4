@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import type { DailyAutomationResult } from '@/lib/cron/dailyAutomation'
 import {
     Bot,
     Play,
@@ -15,7 +16,7 @@ import {
 interface AutomationTabProps {
     onRunDailyAutomation: () => void
     isExecutingAutomation: boolean
-    automationResult: any
+    automationResult: DailyAutomationResult | null
     onCopyToClipboard: (text: string) => void
 }
 
@@ -53,7 +54,7 @@ export default function AutomationTab({
                         ) : (
                             <>
                                 <Play className="w-4 h-4 fill-current" />
-                                <span>ทดสอบรันงานอัตโนมัติทันที</span>
+                                <span>รันงานประจำวันทันที</span>
                             </>
                         )}
                     </button>
@@ -94,9 +95,11 @@ export default function AutomationTab({
 
                 {/* Automation Run Result Banner */}
                 {automationResult && (
-                    <div className="mt-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200">
-                        <div className="flex items-center gap-2 text-emerald-800 font-semibold mb-3">
-                            <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                    <div className={`mt-6 p-4 rounded-xl border ${automationResult.success ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>
+                        <div className={`flex items-center gap-2 font-semibold mb-3 ${automationResult.success ? 'text-emerald-800' : 'text-amber-900'}`}>
+                            {automationResult.success
+                                ? <CheckCircle2 className="w-5 h-5" />
+                                : <AlertCircle className="w-5 h-5" />}
                             <span>ผลการรันล่าสุด ({new Date(automationResult.timestamp).toLocaleTimeString('th-TH')})</span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-emerald-950">
@@ -129,7 +132,7 @@ export default function AutomationTab({
             <section className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
                 <h3 className="font-semibold text-gray-900 mb-4 flex items-center gap-2">
                     <ShieldCheck className="w-5 h-5 text-blue-600" />
-                    <span>การเชื่อมต่อ Vercel Cron & ความปลอดภัย</span>
+                    <span>การเชื่อมต่อ Cron และความปลอดภัย</span>
                 </h3>
                 <div className="space-y-3 text-sm text-gray-600">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3 bg-gray-50 rounded-xl gap-2">
@@ -150,12 +153,9 @@ export default function AutomationTab({
                             <span className="font-medium text-gray-900 block">รอบเวลาทำงาน (Schedule)</span>
                             <span className="text-xs text-gray-500 font-mono">30 1 * * * (ทุกวัน เวลา 08:30 น. ตามเวลาประเทศไทย)</span>
                         </div>
-                        <span className="px-2.5 py-1 bg-green-100 text-green-700 text-xs font-medium rounded-full self-start sm:self-center">
-                            Active in vercel.json
-                        </span>
                     </div>
                     <div className="p-3 bg-blue-50/60 rounded-xl text-xs text-blue-800 leading-relaxed">
-                        💡 <strong>คำแนะนำด้านความปลอดภัย:</strong> หากตั้งค่าตัวแปร <code className="font-mono bg-blue-100/80 px-1 py-0.5 rounded">CRON_SECRET</code> บน Vercel Environment Variables ระบบจะตรวจสอบ Bearer Token โดยอัตโนมัติเพื่อป้องกันบุคคลภายนอกเรียกใช้งานโดยตรง
+                        Cron API ต้องได้รับ Bearer Token ที่ตรงกับ <code className="font-mono bg-blue-100/80 px-1 py-0.5 rounded">CRON_SECRET</code> ของสภาพแวดล้อมนั้น
                     </div>
                 </div>
             </section>

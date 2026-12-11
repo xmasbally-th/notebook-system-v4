@@ -9,7 +9,7 @@ import {
     AlertTriangle, ChevronDown, ChevronUp,
     Package, FileStack, Download
 } from 'lucide-react'
-import { formatThaiDate } from '@/lib/formatThaiDate'
+import { formatReportDate } from '@/lib/report-calendar'
 
 interface LoansTabProps {
     data: ReportData | undefined
@@ -60,11 +60,11 @@ function exportSpecialLoansCSV(items: SpecialLoanItem[]) {
             org,
             item.equipment_type_name,
             String(item.quantity),
-            formatThaiDate(item.loan_date),
-            formatThaiDate(item.return_date),
+            formatReportDate(item.loan_date),
+            formatReportDate(item.return_date),
             item.purpose,
             statusMap[item.status] || item.status,
-            item.returned_at ? formatThaiDate(item.returned_at) : '-'
+            item.returned_at ? formatReportDate(item.returned_at) : '-'
         ])
     })
     const csv = rows.map(r => r.map(c => `"${c}"`).join(',')).join('\n')

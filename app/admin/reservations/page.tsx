@@ -30,6 +30,15 @@ import {
     ConflictDetailModal
 } from '@/components/reservations/ReservationModals'
 import type { BookingConflictInfo } from '@/lib/domain'
+import type { AdminReservationEdit, AdminReservationSnapshot } from '@/lib/schemas/reservationSchema'
+
+function reservationSnapshot(reservation: ReservationItemData): AdminReservationSnapshot {
+    return {
+        reservationId: reservation.id,
+        expectedStatus: reservation.status,
+        expectedUpdatedAt: reservation.updated_at,
+    }
+}
 
 export default function AdminReservationsPage() {
     const toast = useToast()
@@ -170,7 +179,7 @@ export default function AdminReservationsPage() {
     }
 
     // Admin Action: Edit
-    const handleEditSave = async (editData: any) => {
+    const handleEditSave = async (editData: AdminReservationEdit) => {
         setProcessingId(editData.reservationId)
         const result = await adminUpdateReservationAction(editData)
         setProcessingId(null)
@@ -181,6 +190,10 @@ export default function AdminReservationsPage() {
             queryClient.invalidateQueries({ queryKey: ['admin-reservations'] })
         } else {
             toast.error(result.error || 'เกิดข้อผิดพลาดในการบันทึก')
+            if (result.stale) {
+                setEditModalItem(null)
+                queryClient.invalidateQueries({ queryKey: ['admin-reservations'] })
+            }
         }
     }
 
@@ -189,14 +202,14 @@ export default function AdminReservationsPage() {
         setConfirmModal({
             isOpen: true,
             title: 'บังคับยกเลิกการจอง (Admin)',
-            description: `ยืนยันยกเลิกการจองอุปกรณ์ ${reservation.equipment?.name} นี้หรือไม่? อุปกรณ์จะถูกคืนสถานะเป็นพร้อมใช้งานทันที`,
+            description: `ยืนยันยกเลิกการจองอุปกรณ์ ${reservation.equipment?.name} นี้หรือไม่?`,
             confirmText: 'ยืนยันยกเลิกการจอง',
             confirmColor: 'orange',
             icon: Ban,
             onConfirm: async () => {
                 setProcessingId(reservation.id)
                 setConfirmModal(prev => ({ ...prev, isOpen: false }))
-                const result = await adminForceCancelReservationAction(reservation.id)
+                const result = await adminForceCancelReservationAction(reservationSnapshot(reservation))
                 setProcessingId(null)
 
                 if (result.success) {
@@ -204,15 +217,16 @@ export default function AdminReservationsPage() {
                     queryClient.invalidateQueries({ queryKey: ['admin-reservations'] })
                 } else {
                     toast.error(result.error || 'เกิดข้อผิดพลาด')
+                    if (result.stale) queryClient.invalidateQueries({ queryKey: ['admin-reservations'] })
                 }
             }
         })
     }
 
     // Admin Action: Delete
-    const handleDeleteConfirm = async (id: string) => {
-        setProcessingId(id)
-        const result = await adminDeleteReservationAction(id)
+    const handleDeleteConfirm = async (reservation: ReservationItemData) => {
+        setProcessingId(reservation.id)
+        const result = await adminDeleteReservationAction(reservationSnapshot(reservation))
         setProcessingId(null)
         setDeleteModalItem(null)
 
@@ -221,6 +235,7 @@ export default function AdminReservationsPage() {
             queryClient.invalidateQueries({ queryKey: ['admin-reservations'] })
         } else {
             toast.error(result.error || 'ไม่สามารถลบการจองได้')
+            if (result.stale) queryClient.invalidateQueries({ queryKey: ['admin-reservations'] })
         }
     }
 

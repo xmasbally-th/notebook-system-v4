@@ -1,7 +1,5 @@
 // Special Loans API Library
 import { getSupabaseCredentials } from './supabase-helpers'
-import { logStaffActivity, ActionType } from './staffActivityLog'
-import { notifyAndLog } from './serverNotify'
 
 export interface SpecialLoan {
     id: string
@@ -41,23 +39,6 @@ export interface SpecialLoan {
     }
 }
 
-export interface CreateSpecialLoanInput {
-    borrowerId?: string
-    borrowerName?: string
-    externalBorrowerName?: string
-    externalBorrowerOrg?: string
-    borrowerPhone?: string
-    equipmentTypeId?: string
-    equipmentTypeName: string
-    quantity: number
-    equipmentIds: string[]
-    equipmentNumbers: string[]
-    loanDate: string
-    returnDate: string
-    purpose: string
-    notes?: string
-}
-
 // Get user's access token for authenticated requests
 async function getAccessToken(): Promise<string | null> {
     const { url, key } = getSupabaseCredentials()
@@ -67,138 +48,6 @@ async function getAccessToken(): Promise<string | null> {
     const client = createBrowserClient(url, key)
     const { data: { session } } = await client.auth.getSession()
     return session?.access_token || null
-}
-
-// Get current admin user
-async function getCurrentAdmin(): Promise<{ id: string } | null> {
-    const { url, key } = getSupabaseCredentials()
-    if (!url || !key) return null
-
-    const { createBrowserClient } = await import('@supabase/ssr')
-    const client = createBrowserClient(url, key)
-    const { data: { session } } = await client.auth.getSession()
-
-    if (!session?.user?.id) return null
-
-    // Verify admin role
-    const accessToken = session.access_token
-    const response = await fetch(
-        `${url}/rest/v1/profiles?id=eq.${session.user.id}&select=role`,
-        {
-            headers: {
-                'apikey': key,
-                'Authorization': `Bearer ${accessToken}`
-            }
-        }
-    )
-
-    if (!response.ok) return null
-    const profiles = await response.json()
-    if (!profiles[0] || profiles[0].role !== 'admin') return null
-
-    return { id: session.user.id }
-}
-
-/**
- * Create a new special loan request
- */
-export async function createSpecialLoan(
-    input: CreateSpecialLoanInput
-): Promise<{ success: boolean; error?: string; id?: string }> {
-    const { url, key } = getSupabaseCredentials()
-    if (!url || !key) return { success: false, error: 'Missing credentials' }
-
-    const admin = await getCurrentAdmin()
-    if (!admin) return { success: false, error: 'ต้องเข้าสู่ระบบด้วย Admin' }
-
-    const accessToken = await getAccessToken()
-    if (!accessToken) return { success: false, error: 'กรุณาเข้าสู่ระบบ' }
-
-    try {
-        const response = await fetch(`${url}/rest/v1/special_loan_requests`, {
-            method: 'POST',
-            headers: {
-                'apikey': key,
-                'Authorization': `Bearer ${accessToken}`,
-                'Content-Type': 'application/json',
-                'Prefer': 'return=representation'
-            },
-            body: JSON.stringify({
-                borrower_id: input.borrowerId || null,
-                borrower_name: input.borrowerName || input.externalBorrowerName,
-                borrower_phone: input.borrowerPhone || null,
-                external_borrower_name: input.externalBorrowerName || null,
-                external_borrower_org: input.externalBorrowerOrg || null,
-                equipment_type_id: input.equipmentTypeId || null,
-                equipment_type_name: input.equipmentTypeName,
-                quantity: input.quantity,
-                equipment_ids: input.equipmentIds,
-                equipment_numbers: input.equipmentNumbers,
-                loan_date: input.loanDate,
-                return_date: input.returnDate,
-                purpose: input.purpose,
-                notes: input.notes || null,
-                created_by: admin.id
-            })
-        })
-
-        if (!response.ok) {
-            const errorText = await response.text()
-            console.error('[createSpecialLoan] Error:', errorText)
-            return { success: false, error: 'ไม่สามารถสร้างยืมพิเศษได้' }
-        }
-
-        const data = await response.json()
-        const id = data[0]?.id
-
-        // Update equipment status to 'borrowed' for all equipment in this special loan
-        if (input.equipmentIds.length > 0) {
-            await fetch(
-                `${url}/rest/v1/equipment?id=in.(${input.equipmentIds.join(',')})`,
-                {
-                    method: 'PATCH',
-                    headers: {
-                        'apikey': key,
-                        'Authorization': `Bearer ${accessToken}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ status: 'borrowed' })
-                }
-            )
-        }
-
-        // Log activity + Notify Discord (parallel)
-        await notifyAndLog({
-            eventKey: 'special_loan_created',
-            discordMessage:
-                `📦 **ยืมพิเศษ — สร้างใหม่**\n\n` +
-                `👤 **ผู้ยืม:** ${input.borrowerName || input.externalBorrowerName || 'ไม่ระบุ'}\n` +
-                `📦 **อุปกรณ์:** ${input.equipmentTypeName} (จำนวน ${input.quantity})\n` +
-                `🔢 **รหัส:** ${input.equipmentNumbers.join(', ')}\n` +
-                `📅 **ยืม:** ${input.loanDate} → ${input.returnDate}\n` +
-                `📝 **วัตถุประสงค์:** ${input.purpose}`,
-            discordType: 'loan',
-            activity: {
-                staffId: admin.id,
-                staffRole: 'admin',
-                actionType: 'create_special_loan' as ActionType,
-                targetType: 'special_loan',
-                targetId: id,
-                targetUserId: input.borrowerId ?? null,
-                details: {
-                    equipment_type: input.equipmentTypeName,
-                    quantity: input.quantity,
-                    loan_date: input.loanDate,
-                    return_date: input.returnDate,
-                },
-            },
-        })
-
-        return { success: true, id }
-    } catch (error) {
-        console.error('[createSpecialLoan] Error:', error)
-        return { success: false, error: 'เกิดข้อผิดพลาด' }
-    }
 }
 
 /**
@@ -233,7 +82,7 @@ export async function getSpecialLoans(
         if (loans.length === 0) return []
 
         // 2. Fetch profiles manually
-        const borrowerIds = Array.from(new Set(loans.map(l => l.borrower_id)))
+        const borrowerIds = Array.from(new Set(loans.flatMap(loan => loan.borrower_id ? [loan.borrower_id] : [])))
 
         let profileMap = new Map()
         let departmentMap = new Map()
@@ -280,6 +129,8 @@ export async function getSpecialLoans(
 
             return {
                 ...loan,
+                equipment_ids: loan.equipment_ids ?? [],
+                equipment_numbers: loan.equipment_numbers ?? [],
                 borrower_title: profile?.title || null,
                 borrower_department: deptName || loan.external_borrower_org || null,
                 borrower: profile || {
@@ -301,119 +152,6 @@ export async function getSpecialLoans(
  */
 export async function getActiveSpecialLoans(): Promise<SpecialLoan[]> {
     return getSpecialLoans('active')
-}
-
-/**
- * Complete a special loan (mark as returned)
- */
-export async function completeSpecialLoan(
-    id: string
-): Promise<{ success: boolean; error?: string }> {
-    const { url, key } = getSupabaseCredentials()
-    if (!url || !key) return { success: false, error: 'Missing credentials' }
-
-    const admin = await getCurrentAdmin()
-    if (!admin) return { success: false, error: 'ต้องเข้าสู่ระบบด้วย Admin' }
-
-    const accessToken = await getAccessToken()
-    if (!accessToken) return { success: false, error: 'กรุณาเข้าสู่ระบบ' }
-
-    try {
-        const response = await fetch(`${url}/rest/v1/rpc/complete_special_loan`, {
-            method: 'POST',
-            headers: {
-                'apikey': key,
-                'Authorization': `Bearer ${accessToken}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                p_loan_id: id,
-                p_admin_id: admin.id
-            })
-        })
-
-        if (!response.ok) {
-            const errText = await response.text()
-            console.error('[completeSpecialLoan] Error:', errText)
-            return { success: false, error: 'ไม่สามารถบันทึกการคืนได้' }
-        }
-
-        // Log activity + Notify (parallel)
-        await notifyAndLog({
-            eventKey: 'special_loan_completed',
-            discordMessage:
-                `✅ **ยืมพิเศษ — คืนเรียบร้อย**\n\n🆔 ID: ${id}`,
-            discordType: 'loan',
-            activity: {
-                staffId: admin.id,
-                staffRole: 'admin',
-                actionType: 'complete_special_loan' as ActionType,
-                targetType: 'special_loan',
-                targetId: id,
-            },
-        })
-
-        return { success: true }
-    } catch (error) {
-        console.error('[completeSpecialLoan] Error:', error)
-        return { success: false, error: 'เกิดข้อผิดพลาด' }
-    }
-}
-
-/**
- * Cancel a special loan
- */
-export async function cancelSpecialLoan(
-    id: string
-): Promise<{ success: boolean; error?: string }> {
-    const { url, key } = getSupabaseCredentials()
-    if (!url || !key) return { success: false, error: 'Missing credentials' }
-
-    const admin = await getCurrentAdmin()
-    if (!admin) return { success: false, error: 'ต้องเข้าสู่ระบบด้วย Admin' }
-
-    const accessToken = await getAccessToken()
-    if (!accessToken) return { success: false, error: 'กรุณาเข้าสู่ระบบ' }
-
-    try {
-        const response = await fetch(`${url}/rest/v1/rpc/cancel_special_loan`, {
-            method: 'POST',
-            headers: {
-                'apikey': key,
-                'Authorization': `Bearer ${accessToken}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                p_loan_id: id
-            })
-        })
-
-        if (!response.ok) {
-            const errText = await response.text()
-            console.error('[cancelSpecialLoan] Error:', errText)
-            return { success: false, error: 'ไม่สามารถยกเลิกได้' }
-        }
-
-        // Log activity + Notify (parallel)
-        await notifyAndLog({
-            eventKey: 'special_loan_cancelled',
-            discordMessage:
-                `🟡 **ยืมพิเศษ — ยกเลิก**\n\n🆔 ID: ${id}`,
-            discordType: 'loan',
-            activity: {
-                staffId: admin.id,
-                staffRole: 'admin',
-                actionType: 'cancel_special_loan' as ActionType,
-                targetType: 'special_loan',
-                targetId: id,
-            },
-        })
-
-        return { success: true }
-    } catch (error) {
-        console.error('[cancelSpecialLoan] Error:', error)
-        return { success: false, error: 'เกิดข้อผิดพลาด' }
-    }
 }
 
 /**

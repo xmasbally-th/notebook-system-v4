@@ -40,7 +40,6 @@ export default function EquipmentEvaluationAlert({
         queryClient.invalidateQueries({ queryKey: ['pending-evaluations'] })
         queryClient.invalidateQueries({ queryKey: ['my-loans'] })
         queryClient.invalidateQueries({ queryKey: ['my-active-loans-count'] })
-        queryClient.invalidateQueries({ queryKey: ['cart'] })
 
         if (onEvaluationCompleted) {
             onEvaluationCompleted()

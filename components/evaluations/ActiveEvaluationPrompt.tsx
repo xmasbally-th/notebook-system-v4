@@ -1,6 +1,5 @@
 'use client'
 
-import { useState, useEffect } from 'react'
 import { usePathname } from 'next/navigation'
 import { useQueryClient } from '@tanstack/react-query'
 import EvaluationModal from './EvaluationModal'
@@ -10,44 +9,25 @@ import { usePendingEvaluations } from '@/hooks/usePendingEvaluations'
 export default function ActiveEvaluationPrompt() {
     const pathname = usePathname()
     const queryClient = useQueryClient()
-    const { pendingLoans, hasPendingEvaluations } = usePendingEvaluations()
-    const [isModalOpen, setIsModalOpen] = useState(false)
-    const [currentIndex, setCurrentIndex] = useState(0)
+    const { pendingLoans } = usePendingEvaluations()
 
     const isExcludedRoute = !pathname ||
         pathname.startsWith('/admin') ||
         pathname.startsWith('/staff') ||
         pathname.startsWith('/auth') ||
         pathname.startsWith('/login') ||
-        pathname.startsWith('/register')
+        pathname.startsWith('/register') ||
+        pathname === '/pending-approval' ||
+        pathname === '/profile/setup'
 
-    useEffect(() => {
-        if (!isExcludedRoute && hasPendingEvaluations) {
-            setIsModalOpen(true)
-        } else {
-            setIsModalOpen(false)
-        }
-    }, [isExcludedRoute, hasPendingEvaluations])
-
-    if (isExcludedRoute || !hasPendingEvaluations || pendingLoans.length === 0) return null
-
-    const currentLoan = pendingLoans[currentIndex] || pendingLoans[0]
+    const currentLoan = pendingLoans[0]
+    if (isExcludedRoute || !currentLoan) return null
 
     const handleEvaluationSuccess = () => {
         queryClient.invalidateQueries({ queryKey: ['pending-evaluations'] })
         queryClient.invalidateQueries({ queryKey: ['my-loans'] })
         queryClient.invalidateQueries({ queryKey: ['my-active-loans-count'] })
-        queryClient.invalidateQueries({ queryKey: ['cart'] })
-
-        if (currentIndex < pendingLoans.length - 1) {
-            setCurrentIndex(prev => prev + 1)
-        } else {
-            setIsModalOpen(false)
-            setCurrentIndex(0)
-        }
     }
-
-    if (!isModalOpen || !currentLoan) return null
 
     return (
         <>
@@ -61,7 +41,8 @@ export default function ActiveEvaluationPrompt() {
             </div>
 
             <EvaluationModal
-                isOpen={isModalOpen}
+                key={currentLoan.id}
+                isOpen
                 onClose={() => { }}
                 loan={currentLoan}
                 onSuccess={handleEvaluationSuccess}

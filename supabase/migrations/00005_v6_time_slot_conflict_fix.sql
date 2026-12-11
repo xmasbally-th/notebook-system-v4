@@ -13,7 +13,7 @@ RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path TO 'public'
-AS $
+AS $$
 DECLARE
     conflict_count INTEGER;
 BEGIN
@@ -33,7 +33,7 @@ BEGIN
     
     -- 2. Check loan requests (time-slot overlap: l_start < new_end_date AND l_end > new_start_date)
     SELECT COUNT(*) INTO conflict_count
-    FROM public." loanRequests\ l
+    FROM public."loanRequests" l
  WHERE l.equipment_id = target_equipment_id
  AND l.status IN ('pending', 'approved')
  AND (exclude_loan_id IS NULL OR l.id != exclude_loan_id)
@@ -58,4 +58,4 @@ BEGIN
  
  RETURN conflict_count > 0;
 END;
-$;
+$$;

@@ -6,6 +6,7 @@ import { Laptop, Loader2, ExternalLink, AlertTriangle } from 'lucide-react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { getAuthReturnPath } from '@/lib/auth-return'
 
 // Get Supabase client for auth operations
 function getSupabaseClient() {
@@ -34,7 +35,7 @@ interface LoginFormProps {
 export default function LoginForm({ logoUrl }: LoginFormProps) {
     const router = useRouter()
     const searchParams = useSearchParams()
-    const redirectParam = searchParams.get('redirect') || searchParams.get('next')
+    const redirectParam = getAuthReturnPath(searchParams.get('redirect') || searchParams.get('next'))
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [inAppInfo, setInAppInfo] = useState<{ isInApp: boolean; appName: string }>({ isInApp: false, appName: '' })

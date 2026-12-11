@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useProfile } from '@/hooks/useProfile'
 import { AlertCircle, ArrowRight } from 'lucide-react'
+import { withAuthReturn } from '@/lib/auth-return'
+import { hasRegistrationContact } from '@/lib/borrower-type'
 
 export default function ProfileCompletionPopup() {
     const pathname = usePathname()
@@ -11,28 +12,12 @@ export default function ProfileCompletionPopup() {
     
     // We only need the userId if it's not the current user, but useProfile without args uses current session
     const { data: profile, isLoading } = useProfile()
-    const [mounted, setMounted] = useState(false)
-
-    useEffect(() => {
-        setMounted(true)
-    }, [])
-
-    if (!mounted || isLoading || !profile) return null
+    if (isLoading || !profile) return null
 
     // We only force this on approved users
     if (profile.status !== 'approved') return null
 
-    const isProfileComplete = !!(
-        profile.first_name &&
-        profile.last_name &&
-        profile.phone_number &&
-        profile.title &&
-        profile.user_type &&
-        profile.department_id &&
-        profile.user_id
-    )
-
-    if (isProfileComplete) return null
+    if (hasRegistrationContact(profile)) return null
 
     // Don't show popup if they are already on the setup pages
     if (
@@ -58,11 +43,14 @@ export default function ProfileCompletionPopup() {
                 
                 <div className="p-6">
                     <p className="text-gray-600 dark:text-slate-400 text-center mb-6">
-                        ระบบตรวจพบว่าข้อมูลโปรไฟล์ของคุณขาดหายไปบางส่วน (เช่น คำนำหน้า, ประเภทผู้ใช้, หน่วยงาน หรือรหัสประจำตัว) ซึ่งจำเป็นต่อการใช้งานระบบยืม-คืนอุปกรณ์
+                        กรุณาตรวจสอบคำนำหน้า ชื่อ นามสกุล เบอร์โทรศัพท์ หน่วยงาน และรหัสประจำตัว
                     </p>
                     
                     <button
-                        onClick={() => router.push('/register/complete-profile')}
+                        onClick={() => {
+                            const returnPath = /^\/equipment\/[^/]+$/.test(pathname) ? pathname + window.location.search : null
+                            router.push(withAuthReturn('/register/complete-profile', returnPath))
+                        }}
                         className="w-full flex items-center justify-center gap-2 bg-orange-500 hover:bg-orange-600 text-white font-medium py-3 px-4 rounded-xl transition-colors duration-200"
                     >
                         ไปหน้ากรอกข้อมูล

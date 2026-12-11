@@ -1,8 +1,9 @@
 'use client'
 
 import { useQuery } from '@tanstack/react-query'
-import { createBrowserClient } from '@supabase/ssr'
+import { supabase } from '@/lib/supabase/client'
 import { useMemo, useCallback } from 'react'
+import { getPublicBookingLimits, usePublicBookingConfig } from './usePublicBookingConfig'
 
 type UserType = 'student' | 'lecturer' | 'staff'
 
@@ -25,78 +26,22 @@ interface ReservationConfig {
     isReservationActive: boolean
 }
 
-// Get credentials for direct fetch API
-function getSupabaseCredentials() {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
-    const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-    return { url, key }
-}
-
-// Get client for auth operations
-function getSupabaseClient() {
-    const { url, key } = getSupabaseCredentials()
-    if (!url || !key) return null
-    return createBrowserClient(url, key)
-}
-
 // Day names in Thai
 const DAY_NAMES_TH = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์']
 
-export function useReservationValidation(userType: UserType = 'student') {
-    // Fetch system config
-    const { data: systemConfig, isLoading: configLoading } = useQuery({
-        queryKey: ['system_config'],
-        staleTime: 30000,
+export function useReservationValidation(userType: UserType, userId: string) {
+    const { data: systemConfig, isLoading: configLoading } = usePublicBookingConfig()
+
+    const { data: activeReservationCount, isLoading: reservationsLoading } = useQuery({
+        queryKey: ['my-active-reservations-count', userId],
+        staleTime: 30_000,
         queryFn: async () => {
-            const { url, key } = getSupabaseCredentials()
-            if (!url || !key) return null
-
-            // Try to get user's access token for authenticated requests
-            const client = getSupabaseClient()
-            let authToken = key
-            if (client) {
-                const { data: { session } } = await client.auth.getSession()
-                if (session?.access_token) {
-                    authToken = session.access_token
-                }
-            }
-
-            const response = await fetch(`${url}/rest/v1/system_config?select=*&limit=1`, {
-                headers: {
-                    'apikey': key,
-                    'Authorization': `Bearer ${authToken}`
-                }
-            })
-            if (!response.ok) return null
-            const data = await response.json()
-            return data?.[0] || null
-        }
-    })
-
-    // Fetch current user's active reservations count
-    const { data: activeReservationData, isLoading: reservationsLoading } = useQuery({
-        queryKey: ['my-active-reservations-count'],
-        staleTime: 30000,
-        queryFn: async () => {
-            const client = getSupabaseClient()
-            if (!client) return { count: 0 }
-
-            const { data: { user } } = await client.auth.getUser()
-            if (!user) return { count: 0 }
-
-            const { url, key } = getSupabaseCredentials()
-            const response = await fetch(
-                `${url}/rest/v1/reservations?user_id=eq.${user.id}&status=in.(pending,approved,ready)&select=id`,
-                {
-                    headers: {
-                        'apikey': key,
-                        'Authorization': `Bearer ${key}`
-                    }
-                }
-            )
-            if (!response.ok) return { count: 0 }
-            const data = await response.json()
-            return { count: data?.length || 0 }
+            const { count, error } = await supabase
+                .from('reservations')
+                .select('id', { count: 'exact', head: true })
+                .eq('user_id', userId)
+                .in('status', ['pending', 'approved', 'ready'])
+            return error ? 0 : count ?? 0
         }
     })
 
@@ -104,12 +49,8 @@ export function useReservationValidation(userType: UserType = 'student') {
     const config = useMemo((): ReservationConfig | null => {
         if (!systemConfig) return null
 
-        const loanLimits = systemConfig.loan_limits_by_type as any
-        const limits = loanLimits?.[userType] || { max_days: 7, max_items: 1 }
-
         return {
-            maxDays: limits.max_days,
-            maxItems: limits.max_items,
+            ...getPublicBookingLimits(systemConfig, userType),
             openingTime: systemConfig.opening_time || '08:30',
             closingTime: systemConfig.closing_time || '16:30',
             breakStartTime: systemConfig.break_start_time || null,
@@ -121,7 +62,7 @@ export function useReservationValidation(userType: UserType = 'student') {
         }
     }, [systemConfig, userType])
 
-    const currentReservationCount = activeReservationData?.count || 0
+    const currentReservationCount = activeReservationCount ?? 0
 
     // Format time for display
     const formatTimeDisplay = (time: string): string => {
@@ -154,7 +95,7 @@ export function useReservationValidation(userType: UserType = 'student') {
         const warnings: string[] = []
 
         if (!config) {
-            return { isValid: false, errors: ['กำลังโหลดการตั้งค่าระบบ...'], warnings: [] }
+            return { isValid: false, errors: [configLoading ? 'กำลังโหลดการตั้งค่าระบบ...' : 'ไม่สามารถโหลดการตั้งค่าระบบได้ กรุณาลองใหม่'], warnings: [] }
         }
 
         // Check if reservation system is active
@@ -239,7 +180,7 @@ export function useReservationValidation(userType: UserType = 'student') {
             errors,
             warnings
         }
-    }, [config, currentReservationCount, isClosedDay, isClosedDate, getClosedDaysText])
+    }, [config, configLoading, currentReservationCount, isClosedDay, isClosedDate, getClosedDaysText])
 
     return {
         validateReservation,

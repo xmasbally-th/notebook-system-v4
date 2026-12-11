@@ -1,10 +1,11 @@
 'use client'
 
+import { formatReportDate, recentReportRange } from '@/lib/report-calendar'
+
 import Image from 'next/image'
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import { ReportData } from '@/hooks/useReportData'
 import { supabase } from '@/lib/supabase/client'
-import { formatThaiDate } from '@/lib/formatThaiDate'
 import { getDueDate } from '@/lib/reportDataProcessors'
 import {
     Package,
@@ -312,12 +313,12 @@ function BorrowHistoryModal({
                                                 <div className="flex items-center gap-1.5 text-gray-600">
                                                     <Calendar className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
                                                     <span className="font-medium">วันที่ยืม:</span>
-                                                    <span>{formatThaiDate(currentActiveLoan.start_date || currentActiveLoan.created_at)}</span>
+                                                    <span>{formatReportDate(currentActiveLoan.start_date || currentActiveLoan.created_at)}</span>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 text-gray-600">
                                                     <Clock className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
                                                     <span className="font-medium">กำหนดส่งคืน:</span>
-                                                    <span>{formatThaiDate(currentActiveLoan.end_date)}</span>
+                                                    <span>{formatReportDate(currentActiveLoan.end_date)}</span>
                                                 </div>
                                             </div>
                                         </div>
@@ -434,19 +435,19 @@ function BorrowHistoryModal({
                                                         <span className="inline-flex items-center gap-1">
                                                             <Calendar className="w-3.5 h-3.5 text-blue-500" />
                                                             <span className="font-medium text-gray-700">วันที่ยืม:</span>
-                                                            {formatThaiDate(borrowDateStr)}
+                                                            {formatReportDate(borrowDateStr)}
                                                         </span>
                                                         <ArrowRight className="w-3.5 h-3.5 text-gray-300 hidden sm:block" />
                                                         <span className="inline-flex items-center gap-1">
                                                             <Clock className="w-3.5 h-3.5 text-amber-500" />
                                                             <span className="font-medium text-gray-700">กำหนดคืน:</span>
-                                                            {formatThaiDate(record.end_date)}
+                                                            {formatReportDate(record.end_date)}
                                                         </span>
                                                         {record.returned_at && (
                                                             <span className="inline-flex items-center gap-1 text-green-700 font-medium">
                                                                 <CheckCircle2 className="w-3.5 h-3.5 text-green-500" />
                                                                 <span>คืนจริง:</span>
-                                                                {formatThaiDate(record.returned_at)}
+                                                                {formatReportDate(record.returned_at)}
                                                             </span>
                                                         )}
                                                     </div>
@@ -531,13 +532,7 @@ export default function EquipmentTab({ data, isLoading, dateRange: parentDateRan
 
     // Use parent date range or default to last 30 days
     const dateRange = useMemo(() => {
-        if (parentDateRange) return parentDateRange
-        const to = new Date()
-        to.setHours(23, 59, 59, 999)
-        const from = new Date()
-        from.setDate(from.getDate() - 29)
-        from.setHours(0, 0, 0, 0)
-        return { from, to }
+        return parentDateRange ?? recentReportRange(30)
     }, [parentDateRange])
 
     // Set of equipment IDs currently borrowed (from active loans)

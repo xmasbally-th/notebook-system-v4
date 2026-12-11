@@ -3,6 +3,11 @@
  * Functions for processing and transforming report data
  */
 
+import { reportDateKey } from './report-calendar'
+import { computeBangkokDeadline as getDueDate, getLoanDaysOverdue } from './domain/loan-deadline'
+
+export { getDueDate }
+
 import type {
     LoanStats,
     ReservationStats,
@@ -35,26 +40,6 @@ const ACTION_LABELS: Record<string, string> = {
     'soft_delete_data': 'ลบข้อมูล',
     'hard_delete_notifications': 'ลบการแจ้งเตือน',
     'restore_data': 'กู้คืนข้อมูล'
-}
-
-/**
- * Helper function to calculate exact due date combining date and time
- */
-export function getDueDate(endDateStr: string, returnTimeStr?: string | null): Date {
-    const dueDate = new Date(endDateStr)
-    if (returnTimeStr) {
-        const [hours, minutes] = returnTimeStr.split(':').map(Number)
-        if (!isNaN(hours) && !isNaN(minutes)) {
-            // Set local time
-            dueDate.setHours(hours, minutes, 0, 0)
-        } else {
-            dueDate.setHours(23, 59, 59, 999)
-        }
-    } else {
-        // Default to end of day if no time specified
-        dueDate.setHours(23, 59, 59, 999)
-    }
-    return dueDate
 }
 
 /**
@@ -186,18 +171,8 @@ export function calculateEquipmentUsageMap(loans: any[], equipment: any[]): Reco
 export function formatOverdueItems(overdueLoans: any[]): OverdueItem[] {
     if (!Array.isArray(overdueLoans)) return []
 
+    const now = new Date()
     return overdueLoans.map((loan: any) => {
-        const dueDate = getDueDate(loan.end_date, loan.return_time)
-        const now = new Date()
-
-        let daysOverdue = 0
-        const msDiff = now.getTime() - dueDate.getTime()
-        if (msDiff > 0) {
-            daysOverdue = Math.floor(msDiff / (1000 * 60 * 60 * 24))
-            // If overdue but less than 1 day (e.g. 2 hours), count as 1 day overdue for display, unless they want hours.
-            if (daysOverdue === 0) daysOverdue = 1
-        }
-
         return {
             id: loan.id,
             user_name: loan.profiles ? `${loan.profiles.first_name || ''} ${loan.profiles.last_name || ''}`.trim() : 'Unknown',
@@ -205,7 +180,7 @@ export function formatOverdueItems(overdueLoans: any[]): OverdueItem[] {
             equipment_name: loan.equipment?.name || 'Unknown',
             equipment_number: loan.equipment?.equipment_number || '-',
             end_date: loan.end_date,
-            days_overdue: daysOverdue
+            days_overdue: getLoanDaysOverdue(loan, now)
         }
     })
 }
@@ -374,8 +349,8 @@ export function processStaffActivityLog(activityLog: any[], profiles: any[] = []
     const dailyCounts: Record<string, { date: string, timestamp: number, count: number }> = {}
     activities.forEach((activity: any) => {
         const activityDate = new Date(activity.created_at)
-        const dateKey = activityDate.toISOString().split('T')[0] // Use ISO date for proper sorting
-        const displayDate = activityDate.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })
+        const dateKey = reportDateKey(activityDate)
+        const displayDate = activityDate.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' })
         if (!dailyCounts[dateKey]) {
             dailyCounts[dateKey] = { date: displayDate, timestamp: activityDate.getTime(), count: 0 }
         }
@@ -477,9 +452,9 @@ export function calculateMonthlyStats(
 
     // Helper to get monthKey and monthLabel
     const getMonthInfo = (createdAtStr: string) => {
-        const date = new Date(createdAtStr)
-        const monthKey = `${date.getFullYear()}-${String(date.getMonth()).padStart(2, '0')}`
-        const monthLabel = `${THAI_MONTHS[date.getMonth()]} ${date.getFullYear() + 543 - 2500}`
+        const monthKey = reportDateKey(new Date(createdAtStr)).slice(0, 7)
+        const [year, month] = monthKey.split('-').map(Number)
+        const monthLabel = THAI_MONTHS[month - 1] + ' ' + (year + 543 - 2500)
         return { monthKey, monthLabel }
     }
 

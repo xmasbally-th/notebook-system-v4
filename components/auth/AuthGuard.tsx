@@ -3,8 +3,10 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { useQueryClient } from '@tanstack/react-query'
+import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 import { getSupabaseBrowserClient, getSupabaseCredentials } from '@/lib/supabase-helpers'
 import Loading from '@/components/ui/Loading'
+import { getAuthReturnPath, withAuthReturn } from '@/lib/auth-return'
 
 type Profile = {
     id: string
@@ -53,7 +55,6 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     const queryClient = useQueryClient()
 
     const [authState, setAuthState] = useState<AuthState>('loading')
-    const [userId, setUserId] = useState<string | null>(null)
     const [profile, setProfile] = useState<Profile | null>(null)
 
     // Cache refs
@@ -73,37 +74,32 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     }, [pathname])
 
     // Fetch profile with caching using direct fetch
-    const fetchProfile = useCallback(async (uid: string, forceRefresh = false): Promise<Profile | null> => {
-        // Check cache first (unless forced refresh)
+    const fetchProfile = useCallback(async (uid: string, accessToken: string): Promise<Profile | null> => {
+        // Reuse a recent profile for the same session user.
         const now = Date.now()
-        if (!forceRefresh &&
-            profileCacheRef.current &&
+        if (profileCacheRef.current &&
             profileCacheRef.current.data?.id === uid &&
             (now - profileCacheRef.current.timestamp) < CACHE_DURATION) {
             return profileCacheRef.current.data
         }
 
+        const controller = new AbortController()
+        const timeoutId = setTimeout(() => controller.abort(), 10000)
         try {
             const { url, key } = getSupabaseCredentials()
             if (!url || !key) return null
-
-            // Add timeout with AbortController
-            const controller = new AbortController()
-            const timeoutId = setTimeout(() => controller.abort(), 10000) // 10s timeout
 
             const response = await fetch(
                 `${url}/rest/v1/profiles?id=eq.${uid}&select=id,status,role,first_name,last_name,phone_number,title,user_type,department_id,user_id`,
                 {
                     headers: {
                         'apikey': key,
-                        'Authorization': `Bearer ${key}`
+                        'Authorization': `Bearer ${accessToken}`
                     },
                     signal: controller.signal,
                     cache: 'no-store'
                 }
             )
-
-            clearTimeout(timeoutId)
 
             if (!response.ok) {
                 console.warn('AuthGuard: Failed to fetch profile, status:', response.status)
@@ -130,6 +126,8 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
                 console.error('AuthGuard: Error fetching profile', err)
             }
             return null
+        } finally {
+            clearTimeout(timeoutId)
         }
     }, [])
 
@@ -158,21 +156,23 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     // Initial auth check
     useEffect(() => {
         let isMounted = true
+        let profileLookup = 0
         const client = getSupabaseClient()
 
         // Listen for auth changes
         if (client) {
             const { data: { subscription } } = client.auth.onAuthStateChange(
-                async (event: any, session: any) => {
+                (event: AuthChangeEvent, session: Session | null) => {
                     if (!isMounted) return
+                    const lookup = ++profileLookup
 
                     if (event === 'SIGNED_OUT') {
-                        setUserId(null)
                         setProfile(null)
                         setAuthState('unauthenticated')
                         clearProfileCache()
                     } else if (session?.user) {
-                        setUserId(session.user.id)
+                        const id = session.user.id
+                        setProfile(current => current?.id === id ? current : null)
                         setAuthState('authenticated')
 
                         // Clear cache on sign in to get fresh data
@@ -180,13 +180,11 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
                             clearProfileCache()
                         }
 
-                        const userProfile = await fetchProfile(session.user.id)
-                        if (isMounted) {
-                            setProfile(userProfile)
-                        }
+                        void fetchProfile(id, session.access_token).then(userProfile => {
+                            if (isMounted && lookup === profileLookup) setProfile(userProfile)
+                        })
                     } else if (event === 'INITIAL_SESSION' && !session) {
                         // If initial session check finishes and there's no session
-                        setUserId(null)
                         setAuthState('unauthenticated')
                         setProfile(null)
                     }
@@ -236,8 +234,9 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
             // 1. If pending or rejected, redirect to pending-approval
             if (isPending || isRejected) {
-                if (!isPendingPath) {
-                    handleRedirect('/pending-approval')
+                if (!isPendingPath && !isSetupPath) {
+                    const current = new URLSearchParams(window.location.search).get('redirect')
+                    handleRedirect(withAuthReturn('/pending-approval', current))
                 }
                 return
             }
@@ -247,7 +246,8 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
             
             // 3. If approved and profile complete, but on pending/setup page, redirect to home
             if (isApproved && isProfileComplete && (isPendingPath || isSetupPath)) {
-                handleRedirect('/')
+                const returnPath = getAuthReturnPath(new URLSearchParams(window.location.search).get('redirect'))
+                handleRedirect(returnPath || '/')
                 return
             }
 

@@ -1,10 +1,11 @@
 'use server'
 
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient, createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
-import { notifyAndLog } from '@/lib/serverNotify'
 import { requireStaff } from '@/lib/auth-guard'
+import type { ReturnLoanResult } from '@/supabase/types'
 import { z } from 'zod'
+import { parseStaffReturnCode, selectStaffReturnMatches, staffReturnCodePattern, type StaffReturnLoan } from '@/lib/staff-return-lookup'
 
 const returnLoanSchema = z.object({
     loanId: z.string().uuid(),
@@ -13,12 +14,46 @@ const returnLoanSchema = z.object({
     notes: z.string().optional()
 })
 
+export async function lookupStaffReturnLoan(rawCode: string, allowPartial = false) {
+    const code = parseStaffReturnCode(rawCode)
+    if (!code) return { kind: 'error', message: 'กรุณาระบุหมายเลขอุปกรณ์ที่ถูกต้อง' } as const
+
+    const { error: authError } = await requireStaff()
+    if (authError) return { kind: 'error', message: authError } as const
+
+    try {
+        const supabase = await createClient()
+        const queryLoans = (exact: boolean) => {
+            const query = supabase
+                .from('loanRequests')
+                .select('id,end_date,reason,equipment!inner(id,equipment_number,name),profiles!fk_loanrequests_profiles(first_name,last_name)')
+                .eq('status', 'approved')
+            const matched = code.isId
+                ? query.eq('equipment_id', code.value)
+                : query.filter('equipment.equipment_number', 'imatch', staffReturnCodePattern(code.value, exact))
+            return matched.order('end_date').order('id').limit(exact ? 2 : 8)
+                .overrideTypes<StaffReturnLoan[], { merge: false }>()
+        }
+
+        const { data, error } = await queryLoans(true)
+        if (error) throw error
+        const exactMatch = selectStaffReturnMatches(data ?? [], true)
+        if (exactMatch.kind !== 'empty' || !allowPartial || code.isId || code.value.length < 2) return exactMatch
+
+        const { data: candidates, error: partialError } = await queryLoans(false)
+        if (partialError) throw partialError
+        return selectStaffReturnMatches(candidates ?? [], false)
+    } catch {
+        return { kind: 'error', message: 'ค้นหารายการยืมไม่สำเร็จ กรุณาลองใหม่' } as const
+    }
+}
+
 export async function returnLoan(formData: {
     loanId: string
     equipmentId: string
     condition: 'good' | 'damaged' | 'lost' | 'missing_parts'
     notes?: string
-}) {
+}): Promise<{ success: true; applied: boolean; condition: string | null } | { success: false; error: string }> {
     // 1. Validate Input
     const parsed = returnLoanSchema.safeParse(formData)
     if (!parsed.success) {
@@ -32,105 +67,34 @@ export async function returnLoan(formData: {
         return { success: false, error: authError || 'Unauthorized: Staff access required' }
     }
 
-    const supabase = await createClient()
-
     try {
-        // Fetch loan details including borrower name & equipment info
-        const { data: loan, error: loanFetchError } = await supabase
-            .from('loanRequests')
-            .select('*, equipment(name, equipment_number), profiles!fk_loanrequests_profiles(first_name, last_name, user_id)')
-            .eq('id', loanId)
+        const { data: loan, error } = await createAdminClient()
+            .rpc('return_loan_atomic', {
+                p_loan_id: loanId,
+                p_equipment_id: equipmentId,
+                p_condition: condition,
+                p_notes: notes || null,
+                p_source: 'staff',
+                p_actor_id: user.id,
+            })
             .single()
+            .overrideTypes<ReturnLoanResult, { merge: false }>()
 
-        if (loanFetchError || !loan) {
-            return { success: false, error: 'ไม่พบข้อมูลการยืม' }
+        if (error || !loan) {
+            if (error?.code === 'P0002') return { success: false, error: 'ไม่พบข้อมูลการยืม' }
+            if (error?.code === '42501') return { success: false, error: 'ไม่มีสิทธิ์ดำเนินการ' }
+            if (error?.code === 'PT409') return { success: false, error: error.message }
+            console.error('[returnLoan] RPC failed', error?.code)
+            return { success: false, error: 'เกิดข้อผิดพลาดในการดำเนินการ' }
         }
 
-        if (loan.status === 'returned') {
-            return { success: false, error: 'รายการนี้ทำคืนเรียบร้อยแล้ว' }
-        }
-
-        // Update loan status to returned, return_condition, return_notes
-        const { error: loanUpdateError } = await supabase
-            .from('loanRequests')
-            .update({
-                status: 'returned',
-                returned_at: new Date().toISOString(),
-                return_condition: condition,
-                return_notes: notes || null,
-                updated_at: new Date().toISOString()
-            })
-            .eq('id', loanId)
-
-        if (loanUpdateError) {
-            throw new Error(`Failed to update loan status: ${loanUpdateError.message}`)
-        }
-
-        // Update equipment status based on return condition
-        // good -> ready, damaged/lost -> maintenance
-        const newEquipmentStatus = condition === 'good' ? 'ready' : 'maintenance'
-        const { error: equipmentUpdateError } = await supabase
-            .from('equipment')
-            .update({
-                status: newEquipmentStatus,
-                updated_at: new Date().toISOString()
-            })
-            .eq('id', equipmentId)
-
-        if (equipmentUpdateError) {
-            console.error('Failed to update equipment status:', equipmentUpdateError)
-        }
-
-        // Notify and log activity
-        const equipmentName = loan.equipment?.name || 'Unknown Equipment'
-        const equipmentNumber = loan.equipment?.equipment_number || 'No Number'
-        const borrowerName = `${loan.profiles?.first_name || ''} ${loan.profiles?.last_name || ''}`.trim() || 'Unknown User'
-        const studentWelpruId = (loan.profiles as any)?.user_id
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
-
-        const staffName = `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || 'Staff'
-
-        await notifyAndLog({
-            eventKey: 'loan_returned',
-            discordMessage:
-                `📥 **คืนอุปกรณ์แล้ว (Returned)**\n\n` +
-                `📦 **อุปกรณ์:** ${equipmentName} (${equipmentNumber})\n` +
-                `👤 **ผู้ยืม:** ${borrowerName}\n` +
-                `🔧 **สภาพส่งคืน:** ${condition === 'good' ? '🟢 ดี' : condition === 'damaged' ? '🟡 ชำรุด' : condition === 'missing_parts' ? '🟠 ขาดชิ้นส่วน' : '🔴 สูญหาย'}\n` +
-                `💬 **หมายเหตุ:** ${notes || '-'}\n` +
-                `👮 **ผู้รับคืน:** ${staffName} (${profile.role})\n` +
-                `🔗 [ประเมินการใช้งานได้เลย](${appUrl}/my-loans)`,
-            discordType: 'loan',
-            welpruUserIds: studentWelpruId ? [studentWelpruId] : [],
-            welpruVariables: { equipment: equipmentName, borrower: borrowerName, condition: condition === 'good' ? 'ดี' : 'ชำรุด/ขาดชิ้นส่วน/สูญหาย' },
-            welpruTitle: '🙏 ช่วยประเมินการใช้งานหน่อยนะ!',
-            welpruBody: `คุณคืน ${equipmentName} เรียบร้อยแล้ว — กดประเมินผลการใช้งานได้เลยที่ระบบยืมคืน ใช้เวลาไม่ถึง 1 นาที`,
-            welpruLink: `${appUrl}/my-loans`,
-            activity: {
-                staffId: user.id,
-                staffRole: profile.role as 'staff' | 'admin',
-                actionType: 'mark_returned',
-                targetType: 'loan',
-                targetId: loanId,
-                targetUserId: loan.user_id,
-                isSelfAction: loan.user_id === user.id,
-                details: {
-                    condition,
-                    notes,
-                    equipment_name: equipmentName,
-                    equipment_number: equipmentNumber,
-                },
-            },
-        })
-
-        // Revalidate Paths
         revalidatePath('/staff/returns')
         revalidatePath('/staff/dashboard')
         revalidatePath('/my-loans')
 
-        return { success: true }
-    } catch (e: any) {
-        console.error('[returnLoan] Error:', e)
-        return { success: false, error: e.message || 'เกิดข้อผิดพลาดในการดำเนินการ' }
+        return { success: true, applied: loan.applied, condition: loan.return_condition }
+    } catch {
+        console.error('[returnLoan] Unexpected error')
+        return { success: false, error: 'เกิดข้อผิดพลาดในการดำเนินการ' }
     }
 }

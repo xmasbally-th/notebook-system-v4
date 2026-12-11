@@ -9,7 +9,7 @@ import Link from 'next/link'
 import ImageUpload from '@/components/ui/ImageUpload'
 import { useEquipmentTypes } from '@/hooks/useEquipmentTypes'
 import { useDuplicateCheck } from '@/hooks/useDuplicateCheck'
-import { createEquipmentAction, updateEquipmentAction } from '@/app/admin/equipment/actions'
+import { createEquipmentAction, updateEquipmentAction, updateEquipmentAvailabilityAction } from '@/app/admin/equipment/actions'
 
 type Equipment = Database['public']['Tables']['equipment']['Row']
 type EquipmentInsert = Database['public']['Tables']['equipment']['Insert']
@@ -40,6 +40,11 @@ export default function EquipmentForm({ initialData, isEditing = false, cloneFro
     const router = useRouter()
     const queryClient = useQueryClient()
     const [error, setError] = useState<string | null>(null)
+    const [availabilitySaved, setAvailabilitySaved] = useState(false)
+    const [observedAvailability, setObservedAvailability] = useState(() => ({
+        status: initialData?.status ?? null,
+        isActive: initialData?.is_active ?? null,
+    }))
     const [isCloning, setIsCloning] = useState(!!cloneFromId)
     const equipmentNumberRef = useRef<HTMLInputElement>(null)
 
@@ -130,18 +135,20 @@ export default function EquipmentForm({ initialData, isEditing = false, cloneFro
                 brand: (data as any).brand || null,
                 model: (data as any).model || null,
                 equipment_type_id: (data as any).equipment_type_id || null,
-                status: (data.status as any) || 'ready',
                 location: (data.location as any) || null,
                 specifications: (data.specifications as any) || null,
                 images: (data.images as string[]) || [],
-                is_active: data.is_active ?? true,
             }
 
             if (isEditing && initialData) {
                 const res = await updateEquipmentAction(initialData.id, input)
                 if (res.error) throw new Error(res.error)
             } else {
-                const res = await createEquipmentAction(input)
+                const res = await createEquipmentAction({
+                    ...input,
+                    status: (data.status as any) || 'ready',
+                    is_active: data.is_active ?? true,
+                })
                 if (res.error) throw new Error(res.error)
             }
         },
@@ -153,6 +160,31 @@ export default function EquipmentForm({ initialData, isEditing = false, cloneFro
         onError: (err: any) => {
             setError(err.message)
         }
+    })
+
+    const canChangeAvailability = !isEditing || !['borrowed', 'reserved'].includes(observedAvailability.status ?? '')
+    const availabilityChanged = (formData.status ?? 'ready') !== (observedAvailability.status ?? 'ready')
+        || (formData.is_active ?? true) !== (observedAvailability.isActive ?? true)
+
+    const availabilityMutation = useMutation({
+        mutationFn: async () => {
+            if (!initialData) return observedAvailability
+            const next = { status: formData.status ?? 'ready', isActive: formData.is_active ?? true }
+            const res = await updateEquipmentAvailabilityAction(initialData.id, observedAvailability, next)
+            if (res.error) throw new Error(res.error)
+            return next
+        },
+        onMutate: () => {
+            setError(null)
+            setAvailabilitySaved(false)
+        },
+        onSuccess: (next) => {
+            setObservedAvailability(next)
+            setAvailabilitySaved(true)
+            queryClient.invalidateQueries({ queryKey: ['equipment'] })
+            router.refresh()
+        },
+        onError: (err) => setError(err.message),
     })
 
     const handleSubmit = (e: React.FormEvent) => {
@@ -352,15 +384,24 @@ export default function EquipmentForm({ initialData, isEditing = false, cloneFro
 
                             {/* Status */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                <label htmlFor="equipment-status" className="block text-sm font-medium text-gray-700 mb-1">
                                     สถานะ
                                 </label>
                                 <select
+                                    id="equipment-status"
                                     className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                                     value={formData.status}
-                                    onChange={(e) => handleChange('status', e.target.value)}
+                                    disabled={!canChangeAvailability || availabilityMutation.isPending}
+                                    onChange={(e) => {
+                                        setAvailabilitySaved(false)
+                                        handleChange('status', e.target.value)
+                                    }}
                                 >
-                                    {STATUS_OPTIONS.map(opt => (
+                                    {observedAvailability.status === 'active' && <option value="active">พร้อมใช้งาน (เดิม)</option>}
+                                    {STATUS_OPTIONS.filter(opt => !isEditing
+                                        || opt.value === 'ready'
+                                        || opt.value === 'maintenance'
+                                        || opt.value === observedAvailability.status).map(opt => (
                                         <option key={opt.value} value={opt.value}>
                                             {opt.label}
                                         </option>
@@ -430,7 +471,11 @@ export default function EquipmentForm({ initialData, isEditing = false, cloneFro
                                 id="is_active"
                                 className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                                 checked={formData.is_active}
-                                onChange={(e) => handleChange('is_active', e.target.checked)}
+                                disabled={!canChangeAvailability || availabilityMutation.isPending}
+                                onChange={(e) => {
+                                    setAvailabilitySaved(false)
+                                    handleChange('is_active', e.target.checked)
+                                }}
                             />
                             <label htmlFor="is_active" className="text-sm text-gray-700">
                                 <span className="font-medium">เปิดให้ยืม</span>
@@ -439,6 +484,21 @@ export default function EquipmentForm({ initialData, isEditing = false, cloneFro
                                 </span>
                             </label>
                         </div>
+                        {isEditing && (
+                            <div className="mt-3 flex flex-wrap items-center gap-3">
+                                <button
+                                    type="button"
+                                    disabled={!canChangeAvailability || !availabilityChanged || availabilityMutation.isPending
+                                        || mutation.isPending || formData.status === 'retired'}
+                                    onClick={() => availabilityMutation.mutate()}
+                                    className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                                >
+                                    {availabilityMutation.isPending ? 'กำลังบันทึกสถานะ...' : 'บันทึกสถานะและการเปิดให้ยืม'}
+                                </button>
+                                {availabilitySaved && <span role="status" className="text-sm text-green-700">บันทึกสถานะแล้ว</span>}
+                                {!canChangeAvailability && <span className="text-sm text-gray-600">สถานะนี้เปลี่ยนตามรายการยืมหรือจอง</span>}
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>
@@ -453,7 +513,7 @@ export default function EquipmentForm({ initialData, isEditing = false, cloneFro
                 </Link>
                 <button
                     type="submit"
-                    disabled={mutation.isPending}
+                    disabled={mutation.isPending || availabilityMutation.isPending}
                     className="flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 shadow-sm"
                 >
                     {mutation.isPending ? (
@@ -461,7 +521,7 @@ export default function EquipmentForm({ initialData, isEditing = false, cloneFro
                     ) : (
                         <Save className="w-4 h-4" />
                     )}
-                    {isEditing ? 'บันทึกการแก้ไข' : 'สร้างอุปกรณ์'}
+                    {isEditing ? 'บันทึกรายละเอียด' : 'สร้างอุปกรณ์'}
                 </button>
             </div>
         </form>

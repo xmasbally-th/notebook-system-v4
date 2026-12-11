@@ -4,19 +4,13 @@ import { createClient } from '@/lib/supabase/server'
 import { sendDiscordNotification } from '@/lib/notifications'
 import { notifyAndLog } from '@/lib/serverNotify'
 import { revalidatePath } from 'next/cache'
-import { formatThaiDate, formatThaiTime, formatThaiDateTime } from '@/lib/formatThaiDate'
+import { formatThaiDate, formatThaiDateTime } from '@/lib/formatThaiDate'
 import { parseLoanFormData } from '@/lib/schemas'
 import { validateBooking } from '@/lib/domain'
 import { requireApprovedUser } from '@/lib/auth-guard'
 import { verifyCounterToken } from '@/lib/counter-session'
 
-type LoanLimitsByType = {
-    [key: string]: {
-        max_days: number
-        max_items: number
-        type_limits?: Record<string, number>
-    }
-}
+import { getBookingCapacityError, readBookingPolicy, readPendingEvaluationCount, validateBookingWindow } from '@/lib/domain/borrower-booking-policy'
 
 export async function submitLoanRequest(prevState: any, formData: FormData) {
     // 1. Auth Guard — requires approved user
@@ -37,6 +31,9 @@ export async function submitLoanRequest(prevState: any, formData: FormData) {
     if (!profile) {
         return { error: 'ไม่พบข้อมูลผู้ใช้' }
     }
+    if (!profile.user_type) {
+        return { error: 'ประเภทผู้ยืมยังไม่ได้รับการอนุมัติ กรุณาติดต่อผู้ดูแลระบบหรือส่งคำขอในหน้าโปรไฟล์' }
+    }
 
     // 2. Parse & Validate Data with Zod
     const parsed = parseLoanFormData(formData)
@@ -45,7 +42,7 @@ export async function submitLoanRequest(prevState: any, formData: FormData) {
         return { error: firstError }
     }
 
-    const { equipmentId, startDate, endDate, returnTime } = parsed.data
+    const { equipmentId, endDate, returnTime } = parsed.data
 
     // 2.5 Verify Equipment QR Scan (Prevent Remote Instant Loan Abuse)
     const counterToken = formData.get('counterToken') as string | null
@@ -63,113 +60,23 @@ export async function submitLoanRequest(prevState: any, formData: FormData) {
         return { error: 'การยืมอุปกรณ์ทันที ต้องทำรายการโดยสแกน QR Code บนตัวเครื่องอุปกรณ์ด้วยมือถือเท่านั้น' }
     }
 
-    // 3. Get System Config for Validation
-    const { data: config } = await (supabase as any)
-        .from('system_config')
-        .select('*')
-        .single()
+    const policy = await readBookingPolicy(supabase, profile.user_type)
+    if (!policy) return { error: 'ไม่สามารถตรวจสอบการตั้งค่าการยืมได้ กรุณาลองใหม่' }
 
-    if (config && !config.is_loan_system_active) {
-        return { error: 'ระบบยืม-คืนปิดให้บริการชั่วคราว' }
+    const window = validateBookingWindow(policy, { kind: 'loan', endDate, returnTime })
+    if (!window.ok) return { error: window.error }
+    const { start, end, returnTime: cleanReturnTime, startDate, endDate: returnDate } = window
+
+    const pendingEvaluations = await readPendingEvaluationCount(supabase, user.id, policy)
+    if (pendingEvaluations === null) return { error: 'ไม่สามารถตรวจสอบแบบประเมินได้ กรุณาลองใหม่' }
+    if (pendingEvaluations > 0) {
+        return { error: `คุณมีรายการยืมอุปกรณ์ที่ส่งคืนแล้วแต่ยังไม่ได้ทำแบบประเมินความพึงพอใจ (${pendingEvaluations} รายการ) กรุณาทำแบบประเมินความพึงพอใจก่อนทำการยืมใหม่` }
     }
 
-    // 3.5 Check Pending Mandatory Evaluations
-    const { data: cutoffDateRaw } = await (supabase as any)
-        .rpc('get_evaluation_cutoff_date')
-    const cutoffDate = cutoffDateRaw || new Date().toISOString().split('T')[0]
-
-    const { data: returnedLoans, error: evalErr } = await (supabase as any)
-        .from('loanRequests')
-        .select('id, equipment(name, equipment_number), evaluations(id)')
-        .eq('user_id', user.id)
-        .eq('status', 'returned')
-        .gte('updated_at', cutoffDate)
-
-    if (!evalErr && returnedLoans) {
-        const pendingEvals = returnedLoans.filter(
-            (loan: any) => !loan.evaluations || loan.evaluations.length === 0
-        )
-        if (pendingEvals.length > 0) {
-            return {
-                error: `คุณมีรายการยืมอุปกรณ์ที่ส่งคืนแล้วแต่ยังไม่ได้ทำแบบประเมินความพึงพอใจ (${pendingEvals.length} รายการ) กรุณาทำแบบประเมินความพึงพอใจก่อนทำการยืมใหม่`
-            }
-        }
-    }
-
-    // 4. Server-side Validation
-    const userType = profile.user_type || 'student'
-    const loanLimits = config?.loan_limits_by_type as LoanLimitsByType | null
-    const limits = loanLimits?.[userType as keyof LoanLimitsByType] || { max_days: 7, max_items: 1, type_limits: {} }
-
-    // Instant loan starts NOW (at service counter)
-    const now = new Date()
-    const start = now
-    const closingTime = config?.closing_time || '17:00'
-    const cleanReturnTime = returnTime ? (returnTime.length === 5 ? `${returnTime}:00` : returnTime) : `${closingTime}:00`
-    const end = new Date(`${endDate.split('T')[0]}T${cleanReturnTime}+07:00`)
-
-    if (end.getTime() <= start.getTime()) {
-        return { error: 'เวลาที่คืนต้องอยู่หลังเวลาปัจจุบัน' }
-    }
-
-    // Check loan duration by calendar days
-    const sDate = new Date(`${startDate.split('T')[0]}T00:00:00+07:00`)
-    const eDate = new Date(`${endDate.split('T')[0]}T00:00:00+07:00`)
-    const durationDays = Math.round((eDate.getTime() - sDate.getTime()) / (1000 * 60 * 60 * 24)) + 1
-
-    if (durationDays > limits.max_days) {
-        return { error: `ระยะเวลายืมเกินกำหนดสูงสุด (สูงสุด ${limits.max_days} วัน)` }
-    }
-
-    // Check active loans count
-    const { data: activeLoans, error: activeLoansError } = await (supabase as any)
-        .from('loanRequests')
-        .select('id, equipment_id, equipment(equipment_type_id)')
-        .eq('user_id', user.id)
-        .in('status', ['pending', 'approved'])
-
-    if (activeLoansError) {
-        return { error: 'ไม่สามารถตรวจสอบข้อมูลการยืมได้' }
-    }
-
-    const activeLoansCount = activeLoans?.length || 0
-
-    if (activeLoansCount >= limits.max_items) {
-        return { error: `คุณมีรายการยืมถึงขีดจำกัดแล้ว (สูงสุด ${limits.max_items} รายการ)` }
-    }
-
-    // Check closed dates
-    const closedDates = (config?.closed_dates as string[]) || []
-    const startDateStr = startDate.split('T')[0]
-    const endDateStr = endDate.split('T')[0]
-
-    if (closedDates.includes(startDateStr)) {
-        return { error: 'วันที่ยืมตรงกับวันหยุดทำการ' }
-    }
-    if (closedDates.includes(endDateStr)) {
-        return { error: 'วันที่คืนตรงกับวันหยุดทำการ' }
-    }
-
-    // 5. Get Equipment Details
-    const { data: equipment } = await (supabase as any)
-        .from('equipment')
-        .select('name, equipment_number, equipment_type_id')
-        .eq('id', equipmentId)
-        .single()
-
-    // Check specific type limit
-    if (equipment?.equipment_type_id && limits.type_limits?.[equipment.equipment_type_id]) {
-        const typeLimit = limits.type_limits[equipment.equipment_type_id]
-
-        // Count active loans for this specific type
-        const activeTypeLoans = activeLoans?.filter((loan: any) =>
-            loan.equipment?.equipment_type_id === equipment.equipment_type_id
-        ).length || 0
-
-        if (activeTypeLoans >= typeLimit) {
-            return { error: `คุณยืมอุปกรณ์ประเภทนี้ครบจำนวนที่กำหนดแล้ว (สูงสุด ${typeLimit} รายการ)` }
-        }
-    }
+    const { data: equipment, error: equipmentError } = await supabase.from('equipment')
+        .select('name, equipment_number').eq('id', equipmentId).maybeSingle()
+    if (equipmentError) return { error: 'ไม่สามารถตรวจสอบข้อมูลอุปกรณ์ได้ กรุณาลองใหม่' }
+    if (!equipment) return { error: 'ไม่พบข้อมูลอุปกรณ์' }
 
     // 5.5 Domain Validation (Conflicts)
     const validation = await validateBooking({
@@ -221,7 +128,7 @@ export async function submitLoanRequest(prevState: any, formData: FormData) {
         .single()
 
     if (error) {
-        return { error: `เกิดข้อผิดพลาด: ${error.message}` }
+        return { error: getBookingCapacityError(error) || `เกิดข้อผิดพลาด: ${error.message}` }
     }
 
     // 7. Notify Discord with Thai formatting
@@ -230,7 +137,7 @@ export async function submitLoanRequest(prevState: any, formData: FormData) {
     const equipmentName = equipment?.name || 'ไม่ทราบชื่อ'
     const equipmentNumber = equipment?.equipment_number || '-'
 
-    const formattedReturnTime = returnTime ? returnTime.substring(0, 5) : '-'
+    const formattedReturnTime = cleanReturnTime.slice(0, 5)
 
     const message = `
 **📋 คำขอยืมอุปกรณ์ใหม่**
@@ -242,7 +149,7 @@ export async function submitLoanRequest(prevState: any, formData: FormData) {
 🔖 **รหัส:** #${equipmentNumber}
 
 📅 **วันที่ยืม:** ${formatThaiDate(startDate)}
-📅 **วันที่คืน:** ${formatThaiDate(endDate)}
+📅 **วันที่คืน:** ${formatThaiDate(returnDate)}
 ⏰ **เวลาที่คืน:** ${formattedReturnTime}
     `.trim()
 
@@ -257,7 +164,7 @@ export async function submitLoanRequest(prevState: any, formData: FormData) {
             borrower: fullName,
             equipment: equipmentName,
             start_date: formatThaiDate(startDate),
-            end_date: formatThaiDate(endDate),
+            end_date: formatThaiDate(returnDate),
         },
         welpruLink: `${appUrl}/my-loans`,
     })

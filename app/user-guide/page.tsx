@@ -8,9 +8,9 @@ import {
     Package, CalendarPlus, Clock, CheckCircle2, XCircle,
     Send, ArrowRight, Bookmark, AlertTriangle, Timer,
     Monitor, ClipboardList, ArrowLeft, HelpCircle, Search,
-    User, Bell, MessageSquare, LogIn, RotateCcw, ShoppingCart,
+    User, Bell, MessageSquare, LogIn, RotateCcw,
     Printer, Star, Shield, Smartphone, Check, Sparkles, AlertCircle,
-    Zap, CornerDownRight, GitBranch, QrCode, Camera, Users, Tag,
+    Zap, CornerDownRight, GitBranch, QrCode, Users, Tag,
     Home, ChevronRight
 } from 'lucide-react'
 import React, { useState, useEffect } from 'react'
@@ -62,9 +62,8 @@ export default function UserGuidePage() {
                                     </button>
                                 </div>
                                 <p className="text-blue-100 leading-relaxed text-sm sm:text-base max-w-4xl">
-                                    คู่มือฉบับสมบูรณ์สำหรับนักศึกษา อาจารย์ และบุคลากร ครอบคลุมขั้นตอนการเข้าสู่ระบบ, การค้นหาอุปกรณ์,
-                                    ขั้นตอนการขอยืมทันทีพร้อมการสแกน QR Code หน้าเคาน์เตอร์, การจองล่วงหน้าจากที่บ้าน,
-                                    การติดตามสถานะทุกขั้นตอน, การส่งคืน และการทำแบบประเมินความพึงพอใจ
+                                    คู่มือสำหรับนักศึกษา อาจารย์ และบุคลากร ตั้งแต่เข้าสู่ระบบ ค้นหาอุปกรณ์ สแกน QR เพื่อขอยืมวันนี้ที่เคาน์เตอร์
+                                    จองล่วงหน้าจากหน้าอุปกรณ์ ไปจนถึงติดตามสถานะ ส่งคืน และทำแบบประเมิน
                                 </p>
                             </div>
                         </div>
@@ -75,7 +74,7 @@ export default function UserGuidePage() {
                         <QuickNavLink href="#overview" icon={Users} label="ภาพรวม" color="blue" />
                         <QuickNavLink href="#login" icon={LogIn} label="เข้าสู่ระบบ" color="indigo" />
                         <QuickNavLink href="#find" icon={Search} label="ค้นหาอุปกรณ์" color="orange" />
-                        <QuickNavLink href="#borrow" icon={Send} label="ยืมทันที/QR" color="teal" />
+                        <QuickNavLink href="#borrow" icon={Send} label="ขอยืมวันนี้" color="teal" />
                         <QuickNavLink href="#reserve" icon={CalendarPlus} label="จองล่วงหน้า" color="purple" />
                         <QuickNavLink href="#statuses" icon={ClipboardList} label="สถานะระบบ" color="green" />
                         <QuickNavLink href="#return" icon={RotateCcw} label="ส่งคืน/ประเมิน" color="amber" />
@@ -115,7 +114,7 @@ export default function UserGuidePage() {
                                     icon="💼"
                                     title="บุคลากร (Staff)"
                                     desc="ยืมเพื่อสนับสนุนงานปฏิบัติการและงานโครงการ"
-                                    quota="อนุมัติอัตโนมัติ (Auto-Approve) เมื่อส่งคำขอ"
+                                    quota="ยืมได้ตามสิทธิ์ที่ระบบกำหนดสำหรับบุคลากร"
                                     badgeColor="bg-teal-100 text-teal-800 border-teal-200"
                                 />
                             </div>
@@ -145,15 +144,15 @@ export default function UserGuidePage() {
                                                 <span>• <strong>เบอร์โทรศัพท์</strong> (10 หลัก สำหรับติดต่อฉุกเฉิน)</span>
                                                 <span>• <strong>คณะ / สำนัก / สาขาวิชา</strong></span>
                                                 <span>• <strong>รหัสประจำตัว</strong> (นักศึกษาหรือบุคลากร สำหรับรับแจ้งเตือน WeLPRU)</span>
-                                                <span className="sm:col-span-2">• <strong>ประเภทผู้ใช้งาน:</strong> เลือกนักศึกษา, อาจารย์ หรือบุคลากร</span>
+                                                <span className="sm:col-span-2">• <strong>ประเภทผู้ยืมที่ขออนุมัติ</strong> เลือกนักศึกษา อาจารย์ หรือบุคลากร</span>
                                             </div>
                                         </div>
                                     }
                                 />
                                 <Step
                                     number={4}
-                                    title="รอการอนุมัติบัญชีจากเจ้าหน้าที่ (Account Approval)"
-                                    description="หลังจากลงทะเบียน สถานะบัญชีจะเป็น 'รอการอนุมัติ (Pending)' เมื่อเจ้าหน้าที่หรือผู้ดูแลระบบอนุมัติเรียบร้อย ท่านจะได้รับแจ้งเตือนและสามารถยืมอุปกรณ์ได้ทันที"
+                                    title="รอผู้ดูแลระบบอนุมัติบัญชีและประเภทผู้ยืม"
+                                    description="หลังส่งข้อมูล ให้รอผลการอนุมัติ เมื่อบัญชีและประเภทผู้ยืมได้รับการอนุมัติแล้ว จึงส่งคำขอยืมหรือจองอุปกรณ์ได้"
                                     isLast
                                 />
                             </div>
@@ -195,7 +194,7 @@ export default function UserGuidePage() {
                                         สแกน QR บนตัวเครื่องจริง
                                     </div>
                                     <p className="text-xs text-blue-800 leading-relaxed">
-                                        เปิดกล้องมือถือสแกนสติกเกอร์ QR Code บนเครื่องจริง เพื่อเปิดดูรายละเอียดและเริ่มขอยืมได้ทันที
+                                        ใช้กล้องมือถือสแกนสติกเกอร์ QR บนเครื่องเพื่อเปิดหน้าขอยืมของเครื่องนั้น
                                     </p>
                                 </div>
                             </div>
@@ -208,7 +207,7 @@ export default function UserGuidePage() {
                                     <StatusCardSimple
                                         badge="🟢 ว่าง (available)"
                                         badgeColor="bg-emerald-50 text-emerald-700 border-emerald-200"
-                                        desc="อุปกรณ์พร้อมให้บริการ สามารถกดลงตะกร้าเพื่อขอยืมหรือจองได้ทันที"
+                                        desc="อุปกรณ์พร้อมให้บริการ เปิดหน้าของเครื่องเพื่อจองล่วงหน้า หรือสแกน QR บนเครื่องเพื่อขอยืมวันนี้"
                                     />
                                     <StatusCardSimple
                                         badge="🔵 ถูกยืม (borrowed)"
@@ -235,145 +234,66 @@ export default function UserGuidePage() {
                         </Section>
 
                         {/* 4. Borrowing Now & QR Scan */}
-                        <Section id="borrow" title="4. ขั้นตอนการขอยืมอุปกรณ์ทันที & การสแกน QR บนเครื่อง (Direct Loan & QR Scan)" icon={Send} color="teal">
-                            {/* QR Code Requirement Alert Callout */}
-                            <div className="mb-6 p-4 sm:p-5 rounded-xl bg-amber-50/90 border border-amber-300 text-amber-950 shadow-2xs">
-                                <div className="flex items-start gap-3.5">
-                                    <div className="p-2.5 bg-amber-500 text-white rounded-xl shrink-0 mt-0.5 shadow-sm">
-                                        <QrCode className="w-6 h-6" />
-                                    </div>
-                                    <div className="space-y-2.5">
-                                        <div>
-                                            <h4 className="font-bold text-base sm:text-lg text-amber-950 flex items-center gap-2">
-                                                <span>📱 ข้อกำหนดสำคัญ: การยืมทันทีต้องสแกน QR Code บนตัวเครื่องอุปกรณ์จริง</span>
-                                            </h4>
-                                            <p className="text-xs sm:text-sm text-amber-900 leading-relaxed mt-1">
-                                                ระบบกำหนดให้การยืมทันที (Direct Loan) เป็นการทำรายการรับเครื่อง <strong>ณ จุดให้บริการเคาน์เตอร์จริงเท่านั้น</strong> เพื่อป้องกันการกดยืมกักตุนอุปกรณ์ล่วงหน้าจากที่อื่น ผู้ใช้จำเป็นต้องสแกน QR Code ที่ติดอยู่บนตัวเครื่องจริงเพื่อยืนยันสิทธิ์:
-                                            </p>
-                                        </div>
-
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                                            <div className="bg-white/90 p-3.5 rounded-xl border border-amber-200/90 shadow-2xs">
-                                                <strong className="text-amber-950 flex items-center gap-1.5 mb-1.5 font-bold text-xs sm:text-sm">
-                                                    <Smartphone className="w-4 h-4 text-blue-600 shrink-0" /> วิธีที่ 1: สแกนสติกเกอร์ QR บนเครื่องด้วยมือถือ
-                                                </strong>
-                                                <p className="text-slate-600 leading-relaxed">
-                                                    เปิดแอปกล้องในโทรศัพท์มือถือ หรือแอปสแกนเนอร์ ส่องไปที่สติกเกอร์ QR Code บนตัวเครื่องโน้ตบุ๊ค ระบบจะนำท่านเข้าสู่หน้ายืมเครื่องนั้นทันทีพร้อมรับสิทธิ์ <em>Verified On-site Token</em>
-                                                </p>
-                                            </div>
-                                            <div className="bg-white/90 p-3.5 rounded-xl border border-amber-200/90 shadow-2xs">
-                                                <strong className="text-amber-950 flex items-center gap-1.5 mb-1.5 font-bold text-xs sm:text-sm">
-                                                    <Camera className="w-4 h-4 text-indigo-600 shrink-0" /> วิธีที่ 2: กดปุ่มสแกน QR ในหน้าคำขอยืม
-                                                </strong>
-                                                <p className="text-slate-600 leading-relaxed">
-                                                    เมื่อเลือกอุปกรณ์ผ่านหน้าเว็บและเข้าสู่ฟอร์มคำขอ ให้คลิกปุ่ม <strong>"เปิดกล้องสแกน QR Code บนเครื่องนี้ทันที"</strong> เพื่อเปิดกล้องในเว็บสแกนสติกเกอร์ยืนยันว่าท่านอยู่ต่อหน้าอุปกรณ์จริง
-                                                </p>
-                                            </div>
-                                        </div>
-
-                                        <div className="p-2.5 bg-amber-100/70 rounded-lg text-xs text-amber-900 flex items-center gap-2 font-medium">
-                                            <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
-                                            <span>💡 หากท่านยังไม่ได้อยู่หน้าเคาน์เตอร์ หรือต้องการวางแผนยืมใช้งานในวันข้างหน้า กรุณาเลือกแท็บ <strong>"จองล่วงหน้า (Advance Reservation)"</strong> แทน</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
+                        <Section id="borrow" title="4. ขอยืมอุปกรณ์วันนี้ที่เคาน์เตอร์" icon={Send} color="teal">
                             <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
                                 <Step
                                     number={1}
-                                    title="สแกน QR Code บนตัวเครื่องจริง หรือค้นหาเครื่องสถานะว่าง"
-                                    description={
-                                        <div className="space-y-1.5 text-slate-600 text-xs sm:text-sm">
-                                            <p>
-                                                • <strong>สแกนสติกเกอร์ QR บนตัวเครื่องจริง:</strong> เปิดกล้องมือถือสแกนสติกเกอร์ QR Code ที่ติดอยู่บนตัวเครื่องเพื่อเข้าสู่หน้าขอยืมเครื่องนั้นทันที (แนะนำ)
-                                            </p>
-                                            <p>
-                                                • <strong>หรือเลือกผ่านหน้าเว็บ:</strong> ไปที่หน้า <Link href="/equipment" className="text-blue-600 font-semibold hover:underline">อุปกรณ์</Link> ค้นหาเครื่องที่มีสถานะ <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800">🟢 ว่าง</span> แล้วกดปุ่ม <strong>"เพิ่มลงตะกร้า"</strong>
-                                            </p>
-                                        </div>
-                                    }
+                                    title="สแกน QR เพื่อขอยืมวันนี้"
+                                    description="ใช้กล้องมือถือสแกนสติกเกอร์ QR บนเครื่องที่ต้องการยืม ระบบจะเปิดหน้าขอยืมของเครื่องนั้น หากยังไม่ได้เข้าสู่ระบบ ให้เข้าสู่ระบบแล้วทำรายการต่อ"
                                 />
                                 <Step
                                     number={2}
-                                    title="สแกน QR ยืนยันการมีตัวเครื่องจริง (On-site QR Verification)"
-                                    description={
-                                        <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">
-                                            หากเข้าผ่านหน้าเว็บ ระบบจะขึ้นแจ้งเตือนให้ยืนยันตัวตนหน้างาน ให้กดปุ่ม <strong>"เปิดกล้องสแกน QR Code บนเครื่องนี้ทันที"</strong> ส่องกล้องไปที่สติกเกอร์ QR บนเครื่องเพื่อรับสิทธิ์ทำรายการยืมทันที
-                                        </p>
-                                    }
+                                    title="เลือกวันและเวลาคืน แล้วส่งคำขอยืม"
+                                    description="ตรวจสอบชื่อและหมายเลขอุปกรณ์ ระบุวันและเวลาที่จะคืน แล้วกดส่งคำขอยืม รายการจะแสดงสถานะรออนุมัติ"
                                 />
                                 <Step
                                     number={3}
-                                    title={
-                                        <span className="flex items-center gap-2 flex-wrap">
-                                            เปิดตะกร้า <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-blue-600 text-white rounded-full text-xs font-semibold"><ShoppingCart className="w-3 h-3" /> รายการที่เลือก</span>
-                                        </span>
-                                    }
-                                    description="คลิกที่ไอคอนตะกร้าหรือปุ่ม 'รายการที่เลือก' บริเวณแถบนำทาง เพื่อเปิดแผงบันทึกรายละเอียดคำขอยืม (Cart Drawer)"
-                                />
-                                <Step
-                                    number={4}
-                                    title="ระบุวัน-เวลา และวัตถุประสงค์การยืม"
-                                    description={
-                                        <div className="space-y-1.5 mt-1 text-slate-600 text-xs sm:text-sm">
-                                            <p>• <strong>วันที่ยืม & วันที่คืน:</strong> เลือกช่วงวันที่ต้องการใช้งาน (ต้องไม่เกินจำนวนวันสูงสุดตามประเภทผู้ใช้)</p>
-                                            <p>• <strong>เวลาที่จะคืน (Return Time):</strong> จำเป็นต้องระบุอย่างชัดเจน เพื่อให้เจ้าหน้าที่วางแผนการรับคืน</p>
-                                            <p>• <strong>วัตถุประสงค์:</strong> ระบุการนำไปใช้งาน เช่น ใช้ในการเรียนวิชา..., ทำการทดลอง, อบรมสัมมนา</p>
-                                        </div>
-                                    }
-                                />
-                                <Step
-                                    number={5}
-                                    title="ส่งคำขอยืม & รับมอบอุปกรณ์ที่เคาน์เตอร์"
-                                    description="ตรวจสอบความถูกต้องและคลิกปุ่ม 'ส่งคำขอยืม' — ระบบจะบันทึกสถานะ รอการอนุมัติ (หากเป็น Staff/Admin ยืมเอง ระบบจะ Auto-Approve ทันที) จากนั้นเจ้าหน้าที่ตรวจสภาพและส่งมอบเครื่อง สถานะจะเปลี่ยนเป็น 'กำลังยืม (borrowed)'"
+                                    title="รับอุปกรณ์จากเจ้าหน้าที่"
+                                    description="เจ้าหน้าที่ตรวจสอบคำขอและยืนยันส่งมอบที่เคาน์เตอร์ หลังยืนยันแล้ว รายการจะแสดงสถานะกำลังยืม"
                                     isLast
                                 />
                             </div>
                         </Section>
 
                         {/* 5. Reservation */}
-                        <Section id="reserve" title="5. ขั้นตอนการจองอุปกรณ์ล่วงหน้า (Advance Reservation)" icon={CalendarPlus} color="purple">
-                            {/* No QR Needed Info Box */}
-                            <div className="mb-5 p-4 bg-purple-50/80 border border-purple-200 rounded-xl text-xs sm:text-sm text-purple-900 flex items-start gap-2.5">
-                                <Sparkles className="w-4 h-4 text-purple-600 mt-0.5 shrink-0" />
-                                <div>
-                                    <strong>ทำรายการได้จากทุกที่ (ไม่ต้องสแกน QR Code บนเครื่อง):</strong> สำหรับการจองล่วงหน้า ท่านสามารถกดจองผ่านเว็บไซต์ได้จากที่บ้านหรือห้องเรียนล่วงหน้า เพื่อล็อกคิวอุปกรณ์ไว้ใช้งานในวันนัดหมาย โดยไม่ต้องเดินทางมาสแกนเครื่องที่เคาน์เตอร์ก่อน
-                                </div>
-                            </div>
-
+                        <Section id="reserve" title="5. จองอุปกรณ์ล่วงหน้า" icon={CalendarPlus} color="purple">
                             <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
                                 <Step
                                     number={1}
-                                    title="ค้นหาอุปกรณ์และกดปุ่ม 'จอง'"
-                                    description="เลือกอุปกรณ์ที่ต้องการจองล่วงหน้า กดปุ่ม 'จอง' ที่การ์ดหรือหน้ารายละเอียดอุปกรณ์ (เหมาะสำหรับการวางแผนใช้งานในอนาคต เช่น โครงการสัปดาห์หน้า)"
+                                    title="เลือกอุปกรณ์แล้วกดจองล่วงหน้า"
+                                    description={
+                                        <span>
+                                            ไปที่หน้า <Link href="/equipment" className="text-blue-600 font-semibold hover:underline">รายการอุปกรณ์</Link>{' '}
+                                            เลือกเครื่องที่ต้องการ แล้วกด <strong>จองล่วงหน้า</strong> เพื่อเปิดแบบฟอร์มของเครื่องนั้น
+                                        </span>
+                                    }
                                 />
                                 <Step
                                     number={2}
-                                    title="ระบุช่วงเวลาที่ต้องการจองล่วงหน้า"
-                                    description="กำหนดวันที่เริ่มต้นจอง, วันที่สิ้นสุด, เวลาที่สะดวกมารับ และเวลาคืน พร้อมกรอกเหตุผลหรือกิจกรรมที่ใช้งาน"
+                                    title="เลือกวันและเวลารับ–คืน"
+                                    description="เลือกวันรับตั้งแต่วันพรุ่งนี้เป็นต้นไป ระบุเวลารับ พร้อมวันและเวลาคืน แล้วกดจองล่วงหน้า"
                                 />
                                 <Step
                                     number={3}
-                                    title="รอเจ้าหน้าที่อนุมัติการจอง"
-                                    description="เจ้าหน้าที่จะตรวจสอบคิวการใช้งานและอนุมัติ เมื่ออนุมัติแล้วสถานะจะเปลี่ยนเป็น 'จองสำเร็จ (Approved)' เพื่อล็อกเครื่องไว้ให้ท่าน"
+                                    title="ติดตามสถานะการจอง"
+                                    description={
+                                        <span>
+                                            เจ้าหน้าที่จะตรวจสอบคำขอ ผลการพิจารณาแสดงที่หน้า{' '}
+                                            <Link href="/my-reservations" className="text-blue-600 font-semibold hover:underline">การจองของฉัน</Link>
+                                        </span>
+                                    }
                                 />
                                 <Step
                                     number={4}
-                                    title="สถานะเปลี่ยนเป็น 'พร้อมรับ (Ready)' เมื่อถึงกำหนด"
-                                    description="เมื่อถึงวันที่จองล่วงหน้า หรือเจ้าหน้าที่จัดเตรียมอุปกรณ์พร้อมจ่าย สถานะจะปรับเป็น 'พร้อมรับ' ท่านสามารถเดินทางมารับเครื่องได้"
-                                />
-                                <Step
-                                    number={5}
-                                    title="รับอุปกรณ์และแปลงเป็นการยืมใช้งาน"
-                                    description="เจ้าหน้าที่ที่เคาน์เตอร์จะส่งมอบเครื่อง และระบบจะแปลงรายการจองเป็น 'การยืมใช้งานจริง (Completed Reservation -> Active Loan)' จนกว่าจะส่งคืน"
+                                    title="รับอุปกรณ์ที่เคาน์เตอร์ตามนัด"
+                                    description="เมื่อรายการพร้อมรับ ให้มาที่เคาน์เตอร์ตามวันและเวลาที่นัด เจ้าหน้าที่จะยืนยันส่งมอบและระบบจะสร้างรายการยืมจากรายการจอง"
                                     isLast
                                 />
                             </div>
 
                             <div className="mt-4 p-3.5 bg-purple-50 border border-purple-200 rounded-xl text-xs sm:text-sm text-purple-900 flex items-start gap-2.5">
                                 <Timer className="w-4 h-4 text-purple-600 mt-0.5 shrink-0" />
-                                <span><strong>หมายเหตุสำคัญ:</strong> หากถึงวันเวลานัดหมายแล้วท่านไม่มารับอุปกรณ์ภายในเวลาที่กำหนด การจองอาจถูกปรับสถานะเป็น <strong>"หมดอายุ (Expired)"</strong> และปล่อยสิทธิ์ให้อุปกรณ์กลับมาว่างสำหรับผู้อื่น</span>
+                                <span>หากไม่มารับตามนัด การจองอาจหมดอายุ</span>
                             </div>
                         </Section>
 
@@ -504,7 +424,7 @@ export default function UserGuidePage() {
                                         icon={<span className="text-base">🟢</span>}
                                         name="ว่าง (available)"
                                         badgeClass="bg-emerald-100 text-emerald-800 border-emerald-200"
-                                        detail="อุปกรณ์พร้อมให้บริการ สามารถกดลงตะกร้าเพื่อยืมทันทีหรือจองล่วงหน้าได้"
+                                        detail="อุปกรณ์พร้อมให้บริการ เปิดหน้าของเครื่องเพื่อจองล่วงหน้า หรือสแกน QR บนเครื่องเพื่อขอยืมวันนี้"
                                     />
                                     <StatusRow
                                         icon={<span className="text-base">🔵</span>}
@@ -706,7 +626,7 @@ export default function UserGuidePage() {
                                     <ul className="text-xs text-slate-600 space-y-1.5 list-disc list-inside">
                                         <li>อีเมลบัญชีผู้ใช้ (ผูกกับ Google Account)</li>
                                         <li>บทบาทในระบบ (Role: User / Staff / Admin)</li>
-                                        <li>ประเภทผู้ใช้งาน (Student / Lecturer / Staff)</li>
+                                        <li>ประเภทผู้ยืม ส่งคำขอเปลี่ยนได้จากหน้าโปรไฟล์และรอผู้ดูแลระบบอนุมัติ</li>
                                         <li>สถานะบัญชี (Pending / Approved / Suspended)</li>
                                     </ul>
                                 </div>
@@ -727,7 +647,7 @@ export default function UserGuidePage() {
                                         className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all flex items-center gap-2 shrink-0 ${activeWorkflowTab === 'loan' ? 'bg-blue-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                                     >
                                         <Send className="w-3.5 h-3.5" />
-                                        <span>วงจรการยืมทันที (Direct Loan)</span>
+                                        <span>วงจรการขอยืมวันนี้</span>
                                     </button>
                                     <button
                                         onClick={() => setActiveWorkflowTab('reservation')}
@@ -760,50 +680,36 @@ export default function UserGuidePage() {
                                         channels="WeLPRU Mobile Push, Discord Webhook, In-App Alert"
                                     />
                                     <VisualFlowchart
-                                        startLabel="จุดเริ่มต้น: ผู้ใช้ทำรายการยืมทันที (หน้าเคาน์เตอร์)"
+                                        startLabel="เริ่มจากสแกน QR เพื่อขอยืมวันนี้ที่เคาน์เตอร์"
                                         endLabel="สิ้นสุด: ส่งคืนอุปกรณ์ & บันทึกผลประเมินเสร็จสิ้น"
                                         steps={[
                                             {
                                                 stepNum: 1,
                                                 actor: '👤 ผู้ใช้งาน',
                                                 actorRole: 'user',
-                                                title: 'สแกน QR บนตัวเครื่อง หรือเลือกเครื่องว่าง',
-                                                desc: 'สแกนสติกเกอร์ QR Code บนตัวเครื่องจริง (แนะนำ) เพื่อรับสิทธิ์หน้างาน หรือเลือกเครื่องสถานะว่างผ่านหน้ารายการอุปกรณ์',
-                                                statusBadge: '🟢 ว่าง (available)',
+                                                title: 'สแกน QR เพื่อขอยืมวันนี้',
+                                                desc: 'สแกนสติกเกอร์ QR บนเครื่องที่ต้องการยืมเพื่อเปิดหน้าขอยืมของเครื่องนั้น',
                                             },
                                             {
                                                 stepNum: 2,
                                                 actor: '👤 ผู้ใช้งาน',
                                                 actorRole: 'user',
-                                                title: 'สแกน QR ยืนยันเครื่องจริง & ระบุวัน-เวลาคืน',
-                                                desc: 'สแกน QR ยืนยันการมีตัวเครื่องจริง (On-site Verification) กำหนดวัน-เวลาคืน วัตถุประสงค์ แล้วกดยืนยันคำขอ',
-                                                branches: [
-                                                    {
-                                                        type: 'special',
-                                                        label: '📱 การยืนยันสิทธิ์หน้างาน (On-site QR)',
-                                                        text: 'การยืมทันทีต้องสแกน QR Code บนตัวเครื่องจริง หากไม่ได้อยู่หน้าเครื่องให้เลือก "จองล่วงหน้า"',
-                                                        status: '⚡ on-site token'
-                                                    },
-                                                    {
-                                                        type: 'special',
-                                                        label: '⚡ กรณี Staff / Admin ยืมเอง',
-                                                        text: 'ระบบ Auto-Approve อนุมัติทันที ข้ามขั้นตอนรอตรวจ ไปรับเครื่องได้ทันที',
-                                                        status: '🟢 approved'
-                                                    }
-                                                ]
+                                                title: 'เลือกวันและเวลาคืน แล้วส่งคำขอยืม',
+                                                desc: 'ตรวจสอบอุปกรณ์ ระบุวันและเวลาที่จะคืน แล้วกดส่งคำขอยืม',
+                                                statusBadge: '🟡 รออนุมัติ (pending)'
                                             },
                                             {
                                                 stepNum: 3,
-                                                actor: '👮‍♂️ Staff / Admin',
-                                                actorRole: 'staff',
-                                                title: 'ตรวจสอบและอนุมัติคำขอ',
-                                                desc: 'เจ้าหน้าที่ตรวจสอบความพร้อมและกดยืนยันอนุมัติคำขอ',
+                                                actor: '👤 ผู้ใช้ + 👮‍♂️ Staff',
+                                                actorRole: 'counter',
+                                                title: 'เจ้าหน้าที่ตรวจสอบและยืนยันส่งมอบ',
+                                                desc: 'เจ้าหน้าที่ตรวจสอบคำขอและความพร้อมของอุปกรณ์ที่เคาน์เตอร์',
                                                 branches: [
                                                     {
                                                         type: 'success',
-                                                        label: '🟢 อนุมัติ (Approved)',
-                                                        text: 'ระบบส่งการแจ้งเตือน WeLPRU นัดหมายรับเครื่อง',
-                                                        status: '🟢 approved'
+                                                        label: '🟢 ยืนยันส่งมอบ',
+                                                        text: 'ผู้ใช้รับเครื่องและอุปกรณ์เสริม รายการจะแสดงสถานะกำลังยืม',
+                                                        status: '🔵 กำลังยืม'
                                                     },
                                                     {
                                                         type: 'danger',
@@ -815,14 +721,6 @@ export default function UserGuidePage() {
                                             },
                                             {
                                                 stepNum: 4,
-                                                actor: '👤 ผู้ใช้ + 👮‍♂️ Staff',
-                                                actorRole: 'counter',
-                                                title: 'รับมอบเครื่องที่เคาน์เตอร์บริการ',
-                                                desc: 'ตรวจสอบตัวเครื่องและอุปกรณ์เสริมร่วมกัน -> เจ้าหน้าที่กดยืนยันส่งมอบ -> เริ่มนับเวลาการยืม',
-                                                statusBadge: '🔵 กำลังยืม (borrowed)'
-                                            },
-                                            {
-                                                stepNum: 5,
                                                 actor: '🤖 Smart Cron (08:30 น.)',
                                                 actorRole: 'system',
                                                 title: 'ระบบตรวจสอบกำหนดคืนอัตโนมัติ',
@@ -842,7 +740,7 @@ export default function UserGuidePage() {
                                                 ]
                                             },
                                             {
-                                                stepNum: 6,
+                                                stepNum: 5,
                                                 actor: '👤 ผู้ใช้ + 👮‍♂️ Staff',
                                                 actorRole: 'counter',
                                                 title: 'ส่งคืนที่เคาน์เตอร์ & ตรวจสภาพ 3 ระดับ',
@@ -863,7 +761,7 @@ export default function UserGuidePage() {
                                                 ]
                                             },
                                             {
-                                                stepNum: 7,
+                                                stepNum: 6,
                                                 actor: '👤 ผู้ใช้งาน',
                                                 actorRole: 'user',
                                                 title: 'ทำแบบประเมินความพึงพอใจ 5 ดาว',
@@ -889,15 +787,15 @@ export default function UserGuidePage() {
                                                 stepNum: 1,
                                                 actor: '👤 ผู้ใช้งาน',
                                                 actorRole: 'user',
-                                                title: 'ค้นหาอุปกรณ์ & คลิกปุ่ม "จอง"',
-                                                desc: 'เลือกอุปกรณ์ที่ต้องการใช้งานในอนาคตเพื่อล็อกคิวล่วงหน้า',
+                                                title: 'เลือกอุปกรณ์แล้วกดจองล่วงหน้า',
+                                                desc: 'เปิดแบบฟอร์มจองของเครื่องที่เลือกจากหน้ารายการอุปกรณ์',
                                             },
                                             {
                                                 stepNum: 2,
                                                 actor: '👤 ผู้ใช้งาน',
                                                 actorRole: 'user',
-                                                title: 'ระบุช่วงวันรับ-คืน & วัตถุประสงค์',
-                                                desc: 'เลือกวันที่และเวลาเริ่มใช้งานและส่งคืนตามสิทธิ์โควตา แล้วกดยืนยันคำขอจอง',
+                                                title: 'เลือกวันและเวลารับ–คืน',
+                                                desc: 'เลือกวันรับตั้งแต่วันพรุ่งนี้เป็นต้นไป ระบุเวลารับ พร้อมวันและเวลาคืน แล้วกดจองล่วงหน้า',
                                                 statusBadge: '🟡 รออนุมัติการจอง (pending)'
                                             },
                                             {
@@ -923,21 +821,16 @@ export default function UserGuidePage() {
                                             },
                                             {
                                                 stepNum: 4,
-                                                actor: '🤖 Smart Cron (ก่อนวันนัดรับ)',
-                                                actorRole: 'system',
-                                                title: 'แจ้งเตือนเตรียมรับเครื่อง & ตรวจสอบการไม่มารับ',
-                                                desc: 'ระบบส่งแจ้งเตือนล่วงหน้า และติดตามการมารับตามเวลาที่นัดหมาย:',
+                                                actor: '👮‍♂️ เจ้าหน้าที่',
+                                                actorRole: 'staff',
+                                                title: 'ตรวจสอบสถานะพร้อมรับ',
+                                                desc: 'เมื่อเจ้าหน้าที่แจ้งพร้อมรับ ให้มาที่เคาน์เตอร์ตามวันและเวลาที่นัด',
                                                 branches: [
                                                     {
-                                                        type: 'alert',
-                                                        label: '⏰ แจ้งเตือนล่วงหน้า 1 วัน',
-                                                        text: 'ส่ง WeLPRU Push แจ้งผู้ใช้ว่าพรุ่งนี้ถึงกำหนดรับเครื่องที่เคาน์เตอร์'
-                                                    },
-                                                    {
                                                         type: 'danger',
-                                                        label: '⚠️ ไม่มารับเครื่องตามนัด (No-show)',
-                                                        text: 'หากเลยเวลานัดเกิน 24 ชม. ระบบ Auto-Cancel ยกเลิกคิวจองอัตโนมัติ ปล่อยเครื่องว่างให้ผู้อื่น',
-                                                        status: '⚪ ยกเลิก (cancelled)'
+                                                        label: '⚠️ ไม่มารับตามนัด',
+                                                        text: 'การจองอาจหมดอายุ',
+                                                        status: 'หมดอายุ (expired)'
                                                     }
                                                 ]
                                             },
@@ -970,7 +863,7 @@ export default function UserGuidePage() {
                                     />
                                     <VisualFlowchart
                                         startLabel="จุดเริ่มต้น: ผู้ใช้เข้าสู่ระบบด้วย Google ครั้งแรก"
-                                        endLabel="สิ้นสุด: บัญชีผ่านการอนุมัติ & เริ่มใช้งานระบบได้ทันที"
+                                        endLabel="ส่งคำขอยืมหรือจองได้เมื่อบัญชีและประเภทผู้ยืมผ่านการอนุมัติ"
                                         steps={[
                                             {
                                                 stepNum: 1,
@@ -984,7 +877,7 @@ export default function UserGuidePage() {
                                                 actor: '👤 ผู้ใช้งาน',
                                                 actorRole: 'user',
                                                 title: 'กรอกข้อมูลโปรไฟล์ให้ครบถ้วน',
-                                                desc: 'ระบุชื่อ-นามสกุล, เบอร์โทร 10 หลัก, คณะ/สาขา, รหัสนักศึกษา/บุคลากร และเลือกประเภท (Student / Lecturer / Staff)',
+                                                desc: 'ระบุชื่อ นามสกุล เบอร์โทร 10 หลัก หน่วยงาน รหัสนักศึกษาหรือบุคลากร และประเภทผู้ยืมที่ขออนุมัติ',
                                                 statusBadge: '🟡 รอการอนุมัติ (pending)'
                                             },
                                             {
@@ -996,15 +889,15 @@ export default function UserGuidePage() {
                                             },
                                             {
                                                 stepNum: 4,
-                                                actor: '👮‍♂️ Staff / 🛡️ Admin',
+                                                actor: '🛡️ ผู้ดูแลระบบ',
                                                 actorRole: 'staff',
                                                 title: 'ตรวจสอบข้อมูลและพิจารณาอนุมัติ',
-                                                desc: 'เจ้าหน้าที่เข้าไปที่เมนู /staff/users หรือ Admin ไปที่ /admin/users เพื่อตรวจสอบรหัสและข้อมูล',
+                                                desc: 'ผู้ดูแลระบบตรวจสอบข้อมูลในหน้าจัดการผู้ใช้และพิจารณาบัญชีพร้อมประเภทผู้ยืมที่ขอ',
                                                 branches: [
                                                     {
                                                         type: 'success',
-                                                        label: '🟢 อนุมัติบัญชี (Approved)',
-                                                        text: 'ผู้ใช้ได้รับแจ้งเตือน บัญชีเปิดใช้งานสมบูรณ์ สามารถยืมและจองอุปกรณ์ได้ตามโควตา',
+                                                        label: '🟢 อนุมัติบัญชีและประเภทผู้ยืม',
+                                                        text: 'ผู้ใช้ได้รับแจ้งผลและส่งคำขอยืมหรือจองได้ตามสิทธิ์ของประเภทที่ได้รับอนุมัติ',
                                                         status: '🟢 approved'
                                                     },
                                                     {

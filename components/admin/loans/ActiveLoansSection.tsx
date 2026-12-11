@@ -21,6 +21,7 @@ import { useToast } from '@/components/ui/toast'
 import ReturnModal from './ReturnModal'
 import QrScannerModal from '@/components/scanner/QrScannerModal'
 import { supabase } from '@/lib/supabase/client'
+import { formatBangkokDate, formatLoanReturnTime, getLoanDaysOverdue } from '@/lib/domain/loan-deadline'
 
 interface ActiveLoan {
     id: string
@@ -39,22 +40,6 @@ interface ActiveLoan {
         equipment_number?: string
         images?: string[]
     } | null
-}
-
-const formatDate = (d: string) =>
-    new Date(d).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })
-
-const isOverdue = (loan: ActiveLoan) => {
-    const endDate = new Date(loan.end_date)
-    const now = new Date()
-    if (loan.return_time) {
-        const [h, m] = loan.return_time.split(':').map(Number)
-        endDate.setHours(h, m, 0, 0)
-        return endDate < now
-    }
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    const loanEnd = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate())
-    return loanEnd < today
 }
 
 interface Props {
@@ -125,25 +110,22 @@ export default function ActiveLoansSection({ initialData }: Props) {
         }, 400)
     }
 
-    const overdueCount = useMemo(() => {
-        return loans.filter(isOverdue).length
-    }, [loans])
-
-    const filteredLoans = useMemo(() => {
-        let list = loans
-        if (overdueOnly) {
-            list = list.filter(isOverdue)
-        }
-        if (!searchTerm.trim()) return list
-
+    const { overdueIds, filteredLoans } = useMemo(() => {
+        const now = new Date()
+        const overdueIds = new Set(loans.filter(loan => getLoanDaysOverdue(loan, now) > 0).map(loan => loan.id))
+        let list = overdueOnly ? loans.filter(loan => overdueIds.has(loan.id)) : loans
         const s = searchTerm.toLowerCase().trim()
-        return list.filter(loan =>
-            (loan.profiles?.first_name || '').toLowerCase().includes(s) ||
-            (loan.profiles?.last_name || '').toLowerCase().includes(s) ||
-            (loan.equipment?.name || '').toLowerCase().includes(s) ||
-            (loan.equipment?.equipment_number || '').toLowerCase().includes(s)
-        )
+        if (s) {
+            list = list.filter(loan =>
+                (loan.profiles?.first_name || '').toLowerCase().includes(s) ||
+                (loan.profiles?.last_name || '').toLowerCase().includes(s) ||
+                (loan.equipment?.name || '').toLowerCase().includes(s) ||
+                (loan.equipment?.equipment_number || '').toLowerCase().includes(s)
+            )
+        }
+        return { overdueIds, filteredLoans: list }
     }, [loans, searchTerm, overdueOnly])
+    const overdueCount = overdueIds.size
 
     const handleReturn = (loan: ActiveLoan) => {
         setSelectedLoan(loan)
@@ -288,7 +270,7 @@ export default function ActiveLoansSection({ initialData }: Props) {
                 ) : (
                     <div className="divide-y divide-gray-100">
                         {filteredLoans.map((loan, index) => {
-                            const overdue = isOverdue(loan)
+                            const overdue = overdueIds.has(loan.id)
                             return (
                                 <div
                                     key={loan.id}
@@ -329,8 +311,7 @@ export default function ActiveLoansSection({ initialData }: Props) {
                                                 <div className="flex items-center gap-2 text-xs pt-0.5">
                                                     <Calendar className="w-3.5 h-3.5 text-gray-400" />
                                                     <span className={overdue ? 'text-rose-600 font-bold' : 'text-gray-600'}>
-                                                        กำหนดคืน: {formatDate(loan.end_date)}
-                                                        {loan.return_time && ` เวลา ${loan.return_time.slice(0, 5)} น.`}
+                                                        กำหนดคืน: {formatBangkokDate(loan.end_date)} เวลา {formatLoanReturnTime(loan.return_time)} น.
                                                         {overdue && ' (เกินกำหนดส่งคืนแล้ว)'}
                                                     </span>
                                                 </div>

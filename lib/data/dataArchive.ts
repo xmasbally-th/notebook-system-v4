@@ -1,43 +1,22 @@
 'use server'
 
-/**
- * Auto-Archive Actions
- * Calls the run_data_archive() PostgreSQL function via Supabase RPC.
- * Only callable by admin users (enforced by createClient session check).
- */
-
-import { createClient } from '@/lib/supabase/server'
+import { requireAdmin } from '@/lib/auth-guard'
+import { createAdminClient } from '@/lib/supabase/server'
 
 export interface ArchiveResult {
     deleted_notifications: number
     archived_at: string
 }
 
-/**
- * Run the auto-archive process based on retention settings in system_config.
- * Deletes:
- *   - Notifications older than archive_notifications_after_days
- */
+/** Run notification retention using the saved policy and a verified actor. */
 export async function runAutoArchiveAction(): Promise<ArchiveResult> {
-    const supabase = await createClient()
+    const { user, error: accessError } = await requireAdmin()
+    if (accessError || !user) throw new Error(accessError || 'ต้องเป็นผู้ดูแลระบบที่ได้รับอนุมัติ')
 
-    // Verify the caller is an authenticated admin
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) throw new Error('Unauthorized')
-
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .single()
-
-    if (profile?.role !== 'admin') {
-        throw new Error('เฉพาะ Admin เท่านั้นที่สามารถรัน Archive ได้')
-    }
-
-    // Call the PostgreSQL function
-    const { data, error } = await supabase.rpc('run_data_archive')
-    if (error) throw new Error(error.message)
+    const { data, error } = await createAdminClient().rpc('run_data_archive', { p_actor_id: user.id })
+    if (error?.code === '42501') throw new Error('ต้องเป็นผู้ดูแลระบบที่ได้รับอนุมัติ')
+    if (error?.code === '22023') throw new Error('ระยะเก็บรักษาการแจ้งเตือนต้องอยู่ระหว่าง 30 ถึง 3,650 วัน')
+    if (error || !data) throw new Error('ไม่สามารถรัน Archive ได้ กรุณาตรวจสอบการตั้งค่าแล้วลองใหม่')
 
     return data as ArchiveResult
 }

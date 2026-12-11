@@ -1,14 +1,12 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import { submitLoanRequest } from '../actions'
 import { useLoanValidation } from '@/hooks/useLoanValidation'
-import { useProfile } from '@/hooks/useProfile'
 import { useEquipmentAvailability } from '@/hooks/useReservations'
 import { formatThaiDate } from '@/lib/formatThaiDate'
-import { extractEquipmentIdentifier } from '@/lib/qr-scan-resolver'
 import {
     Loader2,
     AlertCircle,
@@ -25,23 +23,23 @@ import {
 import { usePendingEvaluations } from '@/hooks/usePendingEvaluations'
 import EquipmentEvaluationAlert from '@/components/evaluations/EquipmentEvaluationAlert'
 
-const QrScannerModal = dynamic(
-    () => import('@/components/scanner/QrScannerModal'),
+const BorrowerEquipmentScanner = dynamic(
+    () => import('@/components/equipment/BorrowerEquipmentScanner'),
     { ssr: false }
 )
 
 interface LoanRequestFormProps {
     equipmentId: string
+    userId: string
+    userType: 'student' | 'lecturer' | 'staff'
     isCounterMode?: boolean
     counterToken?: string
 }
 
-export default function LoanRequestForm({ equipmentId, isCounterMode, counterToken }: LoanRequestFormProps) {
+export default function LoanRequestForm({ equipmentId, userId, userType, isCounterMode, counterToken }: LoanRequestFormProps) {
     const router = useRouter()
-    const { data: profile } = useProfile()
-    const userType = profile?.user_type || 'student'
 
-    const { validateDates, isLoading: validationLoading, config, currentLoanCount } = useLoanValidation(userType as 'student' | 'lecturer' | 'staff')
+    const { validateDates, isLoading: validationLoading, config, currentLoanCount } = useLoanValidation(userType, userId)
     const { data: availability } = useEquipmentAvailability(equipmentId)
     const { pendingLoans, pendingCount, hasPendingEvaluations, isLoading: evalLoading } = usePendingEvaluations()
 
@@ -50,24 +48,12 @@ export default function LoanRequestForm({ equipmentId, isCounterMode, counterTok
     const [success, setSuccess] = useState(false)
     const [isScannerOpen, setIsScannerOpen] = useState(false)
 
-    const handleScanSuccess = (decodedText: string) => {
-        const target = extractEquipmentIdentifier(decodedText)
-        if (target) {
-            router.push(`/eq/${encodeURIComponent(target)}`)
-        } else {
-            setIsScannerOpen(false)
-        }
-    }
 
     // Form values (instant loan starts today)
     const today = new Date().toISOString().split('T')[0]
     const [startDate, setStartDate] = useState(today)
     const [endDate, setEndDate] = useState(today)
     const [returnTime, setReturnTime] = useState('')
-
-    // Validation state
-    const [validationErrors, setValidationErrors] = useState<string[]>([])
-    const [validationWarnings, setValidationWarnings] = useState<string[]>([])
 
     // Check overlap with existing reservations & loans
     const allBookings = [
@@ -113,23 +99,12 @@ export default function LoanRequestForm({ equipmentId, isCounterMode, counterTok
         })
     }
 
-    // Validate on date/time change
-    useEffect(() => {
-        if (startDate && endDate && config) {
-            const result = validateDates(startDate, endDate, returnTime)
-            const extraErrors: string[] = []
-
-            if (hasConflictBooking(startDate, endDate, returnTime)) {
-                extraErrors.push('⚠️ อุปกรณ์ชิ้นนี้มีผู้ใช้จอง/ยืมไว้แล้วในช่วงเวลาดังกล่าว กรุณาปรับเปลี่ยนวันและเวลาเพื่อไม่ให้ตรงกัน')
-            }
-
-            setValidationErrors([...result.errors, ...extraErrors])
-            setValidationWarnings(result.warnings)
-        } else {
-            setValidationErrors([])
-            setValidationWarnings([])
-        }
-    }, [startDate, endDate, returnTime, config, validateDates, availability])
+    const dateValidation = startDate && endDate ? validateDates(startDate, endDate, returnTime) : null
+    const validationWarnings = dateValidation?.warnings ?? []
+    const validationErrors = [...(dateValidation?.errors ?? [])]
+    if (hasConflictBooking(startDate, endDate, returnTime)) {
+        validationErrors.push('⚠️ อุปกรณ์ชิ้นนี้มีผู้ใช้จอง/ยืมไว้แล้วในช่วงเวลาดังกล่าว กรุณาปรับเปลี่ยนวันและเวลาเพื่อไม่ให้ตรงกัน')
+    }
 
     // Calculate max end date based on start date and max loan days
     const maxEndDate = (() => {
@@ -143,22 +118,13 @@ export default function LoanRequestForm({ equipmentId, isCounterMode, counterTok
         e.preventDefault()
 
         if (hasPendingEvaluations) {
-            setValidationErrors([
+            setError(
                 `⚠️ ไม่สามารถส่งคำขอยืมได้: คุณมีรายการยืมที่ส่งคืนแล้วแต่ยังไม่ได้ทำแบบประเมินความพึงพอใจ (${pendingCount} รายการ) กรุณาทำแบบประเมินให้เสร็จสิ้นก่อนยืมใหม่`
-            ])
+            )
             return
         }
 
-        if (hasConflictBooking(startDate, endDate, returnTime)) {
-            setValidationErrors(['⚠️ อุปกรณ์ชิ้นนี้มีผู้ใช้จอง/ยืมไว้แล้วในช่วงเวลาดังกล่าว กรุณาปรับเปลี่ยนวันและเวลาเพื่อไม่ให้ตรงกัน'])
-            return
-        }
-
-        const result = validateDates(startDate, endDate, returnTime)
-        if (!result.isValid) {
-            setValidationErrors(result.errors)
-            return
-        }
+        if (!dateValidation?.isValid || validationErrors.length > 0) return
 
         setLoading(true)
         setError(null)
@@ -195,7 +161,7 @@ export default function LoanRequestForm({ equipmentId, isCounterMode, counterTok
                     </div>
                 </div>
                 <h3 className="text-lg font-semibold text-green-800 mb-2">ส่งคำขอยืมสำเร็จ!</h3>
-                <p className="text-green-600 text-sm mb-4">กรุณารอเจ้าหน้าที่อนุมัติคำขอของคุณ</p>
+                <p className="text-green-600 text-sm mb-4">กรุณารอเจ้าหน้าที่อนุมัติและส่งมอบอุปกรณ์</p>
                 <div className="flex gap-3 justify-center">
                     <button
                         onClick={() => router.push('/my-loans')}
@@ -239,7 +205,7 @@ export default function LoanRequestForm({ equipmentId, isCounterMode, counterTok
                         </div>
                         <div className="space-y-2 flex-1">
                             <h4 className="text-sm font-bold text-amber-900">
-                                📱 การยืมทันทีต้องสแกน QR Code บนตัวเครื่องจริง
+                                📱 สแกน QR บนเครื่องเพื่อขอยืมวันนี้
                             </h4>
                             <p className="text-xs text-amber-700 leading-relaxed">
                                 เพื่อลดขั้นตอนและป้องกันการกดยืมทิ้งไว้ก่อนมารับ กรุณาสแกน QR Code ที่ติดอยู่บนตัวเครื่องอุปกรณ์ชิ้นนี้
@@ -338,7 +304,7 @@ export default function LoanRequestForm({ equipmentId, isCounterMode, counterTok
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1.5">
                             <Calendar className="w-4 h-4 inline-block mr-1" />
-                            วันที่ยืม (ทำรายการยืมทันที ณ วันนี้)
+                            วันที่ขอยืม
                         </label>
                         <input
                             type="date"
@@ -349,7 +315,7 @@ export default function LoanRequestForm({ equipmentId, isCounterMode, counterTok
                             value={startDate || today}
                         />
                         <p className="text-sm text-blue-600 mt-1 font-medium">
-                            ⇒ {formatThaiDate(startDate || today)} (เริ่มยืมทันที ณ เวลาปัจจุบัน)
+                            ⇒ {formatThaiDate(startDate || today)} (รับเครื่องหลังเจ้าหน้าที่ส่งมอบ)
                         </p>
                     </div>
                     <div>
@@ -460,7 +426,7 @@ export default function LoanRequestForm({ equipmentId, isCounterMode, counterTok
                     ) : !isCounterMode ? (
                         <>
                             <AlertCircle className="w-5 h-5" />
-                            <span>ต้องสแกน QR Code บนตัวเครื่องเพื่อยืมทันที</span>
+                            <span>สแกน QR บนเครื่องก่อนส่งคำขอยืม</span>
                         </>
                     ) : (
                         <>
@@ -473,13 +439,7 @@ export default function LoanRequestForm({ equipmentId, isCounterMode, counterTok
 
             {/* In-app QR Scanner Modal */}
             {isScannerOpen && (
-                <QrScannerModal
-                    isOpen={isScannerOpen}
-                    onClose={() => setIsScannerOpen(false)}
-                    onScanSuccess={handleScanSuccess}
-                    title="สแกน QR Code บนตัวเครื่อง"
-                    subtitle="ส่องกล้องไปที่สติกเกอร์ QR Code บนเครื่องเพื่อปลดล็อกการยืมทันที"
-                />
+                <BorrowerEquipmentScanner onClose={() => setIsScannerOpen(false)} />
             )}
         </div>
     )

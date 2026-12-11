@@ -402,12 +402,14 @@ export async function cancelReservation(
     if (!accessToken) return { success: false, error: 'กรุณาเข้าสู่ระบบ' }
 
     try {
-        const response = await fetch(`${url}/rest/v1/reservations?id=eq.${reservationId}`, {
+        const filters = new URLSearchParams({ id: `eq.${reservationId}`, status: 'in.(pending,approved)', select: 'id' })
+        const response = await fetch(`${url}/rest/v1/reservations?${filters}`, {
             method: 'PATCH',
             headers: {
                 'apikey': key,
                 'Authorization': `Bearer ${accessToken}`,
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
+                'Prefer': 'return=representation'
             },
             body: JSON.stringify({
                 status: 'cancelled',
@@ -417,6 +419,10 @@ export async function cancelReservation(
 
         if (!response.ok) {
             return { success: false, error: 'ไม่สามารถยกเลิกการจองได้' }
+        }
+        const changed = await response.json()
+        if (!Array.isArray(changed) || changed.length !== 1) {
+            return { success: false, error: 'การจองนี้เปลี่ยนสถานะแล้ว กรุณาโหลดข้อมูลใหม่' }
         }
 
         return { success: true }

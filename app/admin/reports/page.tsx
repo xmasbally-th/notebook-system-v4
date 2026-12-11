@@ -1,10 +1,11 @@
 'use client'
 
+import { recentReportRange, reportDateBoundary, reportDateKey } from '@/lib/report-calendar'
 import { useState } from 'react'
 import dynamic from 'next/dynamic'
 import AdminPageHeader from '@/components/admin/AdminPageHeader'
 import ReportDateRangePicker from '@/components/admin/reports/ReportDateRangePicker'
-import { useReportData, DateRange } from '@/hooks/useReportData'
+import { useReportData, type DateRange } from '@/hooks/useReportData'
 import OverviewTab from '@/components/admin/reports/tabs/OverviewTab'
 import {
     ClipboardList,
@@ -56,38 +57,14 @@ const ReportPDFExport = dynamic(() => import('@/components/admin/reports/ReportP
 
 type TabType = 'overview' | 'loans' | 'equipment' | 'reservations' | 'users' | 'activity' | 'monthly'
 
-const toLocalDateString = (date: Date): string => {
-    const year = date.getFullYear()
-    const month = String(date.getMonth() + 1).padStart(2, '0')
-    const day = String(date.getDate()).padStart(2, '0')
-    return `${year}-${month}-${day}`
-}
-
-const parseLocalDateString = (dateStr: string, isEnd = false): Date => {
-    const [year, month, day] = dateStr.split('-').map(Number)
-    const date = new Date(year, month - 1, day)
-    if (isEnd) {
-        date.setHours(23, 59, 59, 999)
-    } else {
-        date.setHours(0, 0, 0, 0)
-    }
-    return date
-}
-
 export default function AdminReportsPage() {
     // Default to last 30 days
-    const [dateRange, setDateRange] = useState<DateRange>(() => {
-        const to = new Date()
-        to.setHours(23, 59, 59, 999)
-        const from = new Date()
-        from.setDate(from.getDate() - 29)
-        from.setHours(0, 0, 0, 0)
-        return { from, to }
-    })
+    const [dateRange, setDateRange] = useState<DateRange>(() => recentReportRange(30))
 
     const [activeTab, setActiveTab] = useState<TabType>('overview')
 
-    const { data, isLoading, error } = useReportData(dateRange, activeTab)
+    const { data, overviewData, isLoading, error, loadForPrint, printSignal } = useReportData(dateRange, activeTab)
+    const printable = activeTab === 'overview' ? overviewData && !error : data
 
     const tabs = [
         { id: 'overview', label: 'ภาพรวม', icon: BarChart3 },
@@ -105,7 +82,13 @@ export default function AdminReportsPage() {
             {/* Header with Date Range and Export */}
             <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm mb-6 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-2">
-                    <ReportPDFExport data={data} dateRange={dateRange} isLoading={isLoading} activeTab={activeTab} />
+                    <ReportPDFExport
+                        loadData={printable ? loadForPrint : undefined}
+                        signal={printSignal}
+                        dateRange={dateRange}
+                        isLoading={isLoading}
+                        activeTab={activeTab}
+                    />
                 </div>
                 
                 <div className="flex flex-wrap items-center gap-3">
@@ -115,10 +98,10 @@ export default function AdminReportsPage() {
                         <span className="font-semibold text-gray-500 text-xs">ตั้งแต่วันที่:</span>
                         <input
                             type="date"
-                            value={toLocalDateString(dateRange.from)}
+                            value={reportDateKey(dateRange.from)}
                             onChange={(e) => {
                                 if (e.target.value) {
-                                    const fromDate = parseLocalDateString(e.target.value, false)
+                                    const fromDate = reportDateBoundary(e.target.value, false)
                                     if (!isNaN(fromDate.getTime())) {
                                         setDateRange({ from: fromDate, to: dateRange.to })
                                     }
@@ -129,10 +112,10 @@ export default function AdminReportsPage() {
                         <span className="text-gray-400">ถึง</span>
                         <input
                             type="date"
-                            value={toLocalDateString(dateRange.to)}
+                            value={reportDateKey(dateRange.to)}
                             onChange={(e) => {
                                 if (e.target.value) {
-                                    const toDate = parseLocalDateString(e.target.value, true)
+                                    const toDate = reportDateBoundary(e.target.value, true)
                                     if (!isNaN(toDate.getTime())) {
                                         setDateRange({ from: dateRange.from, to: toDate })
                                     }
@@ -166,13 +149,14 @@ export default function AdminReportsPage() {
                 </div>
 
                 <div className="p-6">
-                    {activeTab === 'overview' && <OverviewTab data={data} isLoading={isLoading} />}
+                    {activeTab === 'overview' && (!error || overviewData) && <OverviewTab data={overviewData} isLoading={isLoading} />}
                     {activeTab === 'loans' && <LoansTab data={data} isLoading={isLoading} />}
                     {activeTab === 'equipment' && <EquipmentTab data={data} isLoading={isLoading} dateRange={dateRange} />}
                     {activeTab === 'reservations' && <ReservationsTab data={data} isLoading={isLoading} />}
                     {activeTab === 'users' && <UsersTab data={data} isLoading={isLoading} />}
                     {activeTab === 'activity' && <ActivityTab data={data} isLoading={isLoading} />}
-                    {activeTab === 'monthly' && <MonthlyTab data={data} isLoading={isLoading} dateRange={dateRange} />}
+                    {activeTab === 'monthly' && <MonthlyTab data={data} isLoading={isLoading} dateRange={dateRange}
+                        loadForPrint={loadForPrint} printSignal={printSignal} />}
                 </div>
             </div>
 

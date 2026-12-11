@@ -41,13 +41,15 @@ export default function LimitsTab({
     const handleLoanLimitChange = (
         userType: 'student' | 'lecturer' | 'staff',
         field: 'max_days' | 'max_items',
-        value: number
+        input: string
     ) => {
+        const value = Number.parseInt(input, 10)
+        const min = field === 'max_items' ? 0 : 1
         setLoanLimits(prev => ({
             ...prev,
             [userType]: {
                 ...prev[userType],
-                [field]: value
+                [field]: Number.isNaN(value) ? 1 : Math.max(min, value)
             }
         }))
         setIsDirty(true)
@@ -80,17 +82,17 @@ export default function LimitsTab({
                                         min="1"
                                         className="w-full text-center px-3 py-2 border border-gray-200 rounded-lg"
                                         value={loanLimits[userType]?.max_days || 1}
-                                        onChange={e => handleLoanLimitChange(userType, 'max_days', parseInt(e.target.value) || 1)}
+                                        onChange={e => handleLoanLimitChange(userType, 'max_days', e.target.value)}
                                     />
                                 </div>
                                 <div>
                                     <label className="text-xs text-gray-500 mb-1 block">จำนวนอุปกรณ์</label>
                                     <input
                                         type="number"
-                                        min="1"
+                                        min="0"
                                         className="w-full text-center px-3 py-2 border border-gray-200 rounded-lg"
-                                        value={loanLimits[userType]?.max_items || 1}
-                                        onChange={e => handleLoanLimitChange(userType, 'max_items', parseInt(e.target.value) || 1)}
+                                        value={loanLimits[userType]?.max_items ?? 1}
+                                        onChange={e => handleLoanLimitChange(userType, 'max_items', e.target.value)}
                                     />
                                 </div>
                             </div>
@@ -112,17 +114,17 @@ export default function LimitsTab({
                                             min="1"
                                             className="w-16 text-center px-2 py-1 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500"
                                             value={loanLimits[userType]?.max_days || 1}
-                                            onChange={e => handleLoanLimitChange(userType, 'max_days', parseInt(e.target.value) || 1)}
+                                            onChange={e => handleLoanLimitChange(userType, 'max_days', e.target.value)}
                                         />
                                     </div>
                                     <div className="flex items-center gap-2">
                                         <span className="text-gray-500">จำนวนอุปกรณ์รวมสูงสุด:</span>
                                         <input
                                             type="number"
-                                            min="1"
+                                            min="0"
                                             className="w-16 text-center px-2 py-1 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500"
-                                            value={loanLimits[userType]?.max_items || 1}
-                                            onChange={e => handleLoanLimitChange(userType, 'max_items', parseInt(e.target.value) || 1)}
+                                            value={loanLimits[userType]?.max_items ?? 1}
+                                            onChange={e => handleLoanLimitChange(userType, 'max_items', e.target.value)}
                                         />
                                     </div>
                                 </div>

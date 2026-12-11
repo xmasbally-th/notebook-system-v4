@@ -45,7 +45,7 @@ async function StaffUsersContent() {
     const [usersRes, deptsRes] = await Promise.all([
         supabase
             .from('profiles' as any)
-            .select('id, email, first_name, last_name, title, role, status, user_type, phone_number, avatar_url, created_at, department_id, user_id, departments(name)')
+            .select('id, email, first_name, last_name, title, role, status, user_type, pending_user_type, legacy_user_type, user_type_request_id, phone_number, avatar_url, created_at, department_id, user_id, departments(name)')
             .order('created_at', { ascending: false }),
         supabase
             .from('departments' as any)

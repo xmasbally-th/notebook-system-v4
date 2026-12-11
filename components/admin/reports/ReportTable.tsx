@@ -2,7 +2,7 @@
 
 import { Download } from 'lucide-react'
 import { getStatusLabel, getStatusColor } from '@/lib/reports'
-import { formatThaiDate } from '@/lib/formatThaiDate'
+import { formatReportDate } from '@/lib/report-calendar'
 
 interface Column {
     key: string
@@ -112,7 +112,7 @@ export const columnRenderers = {
             {getStatusLabel(value)}
         </span>
     ),
-    date: (value: string) => formatThaiDate(value),
+    date: (value: string) => formatReportDate(value),
     number: (value: number) => value.toLocaleString(),
     daysOverdue: (value: number) => (
         <span className={`font-medium ${value > 7 ? 'text-red-600' : value > 3 ? 'text-orange-600' : 'text-yellow-600'}`}>

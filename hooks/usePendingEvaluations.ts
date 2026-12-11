@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase/client'
+import { useCurrentUserId } from './useCurrentUserId'
 
 export interface PendingEvaluationLoan {
     id: string
@@ -25,18 +26,24 @@ interface PendingEvaluationsResult {
 }
 
 export function usePendingEvaluations() {
+    const userId = useCurrentUserId()
+
     const { data, isLoading, refetch } = useQuery<PendingEvaluationsResult>({
-        queryKey: ['pending-evaluations'],
+        queryKey: ['pending-evaluations', userId ?? null],
+        enabled: !!userId,
         staleTime: 30 * 1000, // 30 seconds
-        queryFn: async () => {
+        queryFn: async ({ signal }) => {
+            if (!userId) return { pendingLoans: [], pendingCount: 0, cutoffDate: '' }
+
             const { data: { session } } = await supabase.auth.getSession()
-            if (!session) {
-                return { pendingLoans: [], pendingCount: 0, cutoffDate: '' }
+            if (session?.user.id !== userId) {
+                throw new Error('The session changed before loading pending evaluations')
             }
 
             // Get cutoff date from system_config via RPC to bypass RLS lockout
             const { data: cutoffDateRaw, error: configError } = await (supabase as any)
                 .rpc('get_evaluation_cutoff_date')
+                .abortSignal(signal)
 
             if (configError) {
                 console.error('[usePendingEvaluations] Error fetching cutoff date via RPC:', configError)
@@ -48,10 +55,11 @@ export function usePendingEvaluations() {
             const { data: loans, error } = await (supabase as any)
                 .from('loanRequests')
                 .select('id, updated_at, start_date, end_date, return_time, equipment(id, name, equipment_number, images), evaluations(id)')
-                .eq('user_id', session.user.id)
+                .eq('user_id', userId)
                 .eq('status', 'returned')
                 .gte('updated_at', cutoffDate)
                 .order('updated_at', { ascending: false })
+                .abortSignal(signal)
 
             if (error || !loans) {
                 return { pendingLoans: [], pendingCount: 0, cutoffDate }
@@ -75,7 +83,7 @@ export function usePendingEvaluations() {
         pendingCount: data?.pendingCount || 0,
         hasPendingEvaluations: (data?.pendingCount || 0) > 0,
         cutoffDate: data?.cutoffDate || '',
-        isLoading,
+        isLoading: userId === undefined || isLoading,
         refetch
     }
 }

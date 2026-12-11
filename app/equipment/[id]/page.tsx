@@ -6,6 +6,14 @@ import LoanRequestForm from './loan-form'
 import ReservationForm from './reservation-form'
 import BorrowTabs from './borrow-tabs'
 import { verifyCounterToken } from '@/lib/counter-session'
+import { withAuthReturn } from '@/lib/auth-return'
+
+import type { Database } from '@/supabase/types'
+
+type ViewerProfile = Pick<Database['public']['Tables']['profiles']['Row'], 'status' | 'role' | 'user_type'>
+type EquipmentDetails = Pick<Database['public']['Tables']['equipment']['Row'], 'id' | 'name' | 'equipment_number' | 'status' | 'images'> & {
+    equipment_types: { name: string; icon: string } | null
+}
 
 const STATUS_CONFIG = {
     ready: { label: 'พร้อมให้ยืม', color: 'bg-green-100 text-green-700', icon: CheckCircle },
@@ -22,9 +30,8 @@ export default async function EquipmentDetailsPage({
     params: Promise<{ id: string }>,
     searchParams?: Promise<{ mode?: string; token?: string }>
 }) {
-    const { id } = await params
-    const resolvedSearchParams = searchParams ? await searchParams : {}
-    const rawToken = resolvedSearchParams.token
+    const [{ id }, resolvedSearchParams] = await Promise.all([params, searchParams])
+    const rawToken = resolvedSearchParams?.token
 
     let isCounterMode = false
     let verifiedToken: string | undefined = undefined
@@ -39,41 +46,45 @@ export default async function EquipmentDetailsPage({
 
     const supabase = await createClient()
 
-    // 1. Fetch Equipment with equipment_types
-    const { data: item } = await (supabase as any)
-        .from('equipment')
-        .select('*, equipment_types(id, name, icon)')
-        .eq('id', id)
-        .single()
+    const viewerRequest = (async () => {
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) return null
 
+        const { data: profile, error } = await supabase
+            .from('profiles')
+            .select('status, role, user_type')
+            .eq('id', user.id)
+            .maybeSingle()
+            .overrideTypes<ViewerProfile, { merge: false }>()
+
+        if (error) throw new Error('Unable to load borrower profile')
+        return profile ? { id: user.id, ...profile } : null
+    })()
+
+    const [{ data: item, error: equipmentError }, viewer] = await Promise.all([
+        supabase.from('equipment')
+            .select('id, name, equipment_number, status, images, equipment_types(name, icon)')
+            .eq('id', id)
+            .maybeSingle()
+            .overrideTypes<EquipmentDetails, { merge: false }>(),
+        viewerRequest,
+    ])
+    if (equipmentError) throw new Error('Unable to load equipment details')
     if (!item) notFound()
 
-    // 2. Fetch User Status & Role
-    const { data: { user } } = await supabase.auth.getUser()
-    let userStatus = 'guest'
-    let userRole = 'user'
-
-    if (user) {
-        const { data: profile } = await (supabase as any)
-            .from('profiles')
-            .select('status, role')
-            .eq('id', user.id)
-            .single()
-        if (profile) {
-            userStatus = profile.status
-            userRole = profile.role || 'user'
-        }
-    }
+    const userStatus = viewer?.status ?? 'guest'
+    const userRole = viewer?.role ?? 'user'
     const isStaffOrAdmin = userRole === 'staff' || userRole === 'admin'
-    if (!isCounterMode && isStaffOrAdmin && resolvedSearchParams.mode === 'counter') {
+    if (!isCounterMode && isStaffOrAdmin && resolvedSearchParams?.mode === 'counter') {
         isCounterMode = true
     }
 
     const redirectTarget = `/equipment/${id}${rawToken ? `?mode=counter&token=${encodeURIComponent(rawToken)}` : ''}`
+    const typeReturnTarget = isCounterMode && verifiedToken ? `/eq/${id}` : `/equipment/${id}`
 
     const images = Array.isArray(item.images) ? item.images : []
     const imageUrl = images.length > 0 ? (images[0] as string) : 'https://placehold.co/800x600?text=No+Image'
-    const equipmentType = (item as any).equipment_types || { name: 'ทั่วไป', icon: '📦' }
+    const equipmentType = item.equipment_types || { name: 'ทั่วไป', icon: '📦' }
     const equipmentStatus = (item.status || 'ready') as keyof typeof STATUS_CONFIG
     const statusConfig = STATUS_CONFIG[equipmentStatus] || STATUS_CONFIG.ready
     const StatusIcon = statusConfig.icon
@@ -142,13 +153,21 @@ export default async function EquipmentDetailsPage({
                             )}
 
                             <div className="border-t border-gray-100 pt-6">
-                                {userStatus === 'approved' ? (
+                                {viewer?.status === 'approved' && !viewer.user_type ? (
+                                    <div className="bg-amber-50 border border-amber-200 text-amber-900 p-4 rounded-xl text-sm space-y-3">
+                                        <p>ประเภทผู้ยืมยังไม่ได้รับอนุมัติ หรือกำลังรอผู้ดูแลระบบอนุมัติ</p>
+                                        <Link href={withAuthReturn('/profile', typeReturnTarget)} className="inline-block font-semibold underline">
+                                            ตรวจสอบประเภทผู้ยืมในโปรไฟล์
+                                        </Link>
+                                    </div>
+                                ) : viewer?.status === 'approved' ? (
                                     canBorrow ? (
                                         <BorrowTabs
+                                            key={`${item.id}:${isCounterMode ? 'counter' : 'reservation'}`}
                                             equipmentId={item.id}
                                             isCounterMode={isCounterMode}
-                                            loanForm={<LoanRequestForm equipmentId={item.id} isCounterMode={isCounterMode} counterToken={verifiedToken} />}
-                                            reservationForm={<ReservationForm equipmentId={item.id} />}
+                                            loanForm={<LoanRequestForm equipmentId={item.id} userId={viewer.id} userType={viewer.user_type!} isCounterMode={isCounterMode} counterToken={verifiedToken} />}
+                                            reservationForm={<ReservationForm equipmentId={item.id} userId={viewer.id} userType={viewer.user_type!} userRole={userRole} />}
                                         />
                                     ) : (
                                         <div className="bg-yellow-50 text-yellow-800 p-4 rounded-lg text-sm">

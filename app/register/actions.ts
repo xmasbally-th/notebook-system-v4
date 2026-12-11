@@ -1,10 +1,10 @@
 'use server'
 
-import { sendDiscordNotification } from '@/lib/notifications'
 import { notifyAndLog } from '@/lib/serverNotify'
 import { createClient } from '@/lib/supabase/server'
 import { headers } from 'next/headers'
 import { parseRegistrationFormData } from '@/lib/schemas'
+import { BORROWER_TYPE_LABELS, isBorrowerType, type BorrowerType } from '@/lib/borrower-type'
 
 // Verify Cloudflare Turnstile Token
 async function verifyTurnstileToken(token: string) {
@@ -37,6 +37,21 @@ async function verifyTurnstileToken(token: string) {
 export type RegistrationState = {
     success?: boolean
     error?: string
+    next?: 'pending-approval' | 'profile' | 'return'
+}
+
+type RegistrationClient = Awaited<ReturnType<typeof createClient>>
+
+async function submitTypeRequest(supabase: RegistrationClient, userType: BorrowerType) {
+    return supabase.rpc('submit_borrower_type_request', { p_user_type: userType }).single()
+}
+
+export async function requestBorrowerTypeAction(userType: unknown) {
+    if (!isBorrowerType(userType)) return { error: 'กรุณาเลือกประเภทผู้ยืม' }
+
+    const { data, error } = await submitTypeRequest(await createClient(), userType)
+    if (error || !data) return { error: 'ส่งคำขอประเภทผู้ยืมไม่สำเร็จ กรุณาลองใหม่' }
+    return { success: true }
 }
 
 export async function completeRegistrationAction(
@@ -68,69 +83,65 @@ export async function completeRegistrationAction(
 
     const { title, firstName, lastName, phone, userType, departmentId, userId: profileUserId } = parsed.data
 
-    // 4. Fetch current profile status
-    const { data: currentProfile } = await (supabase as any)
+    const { data: currentProfile, error: profileError } = await supabase
         .from('profiles')
-        .select('status')
+        .select('status, user_type, pending_user_type')
         .eq('id', user.id)
         .single()
 
-    // 5. Update Profile
-    const updates: any = {
-        title,
-        first_name: firstName,
-        last_name: lastName,
-        phone_number: phone,
-        user_type: userType,
-        department_id: departmentId,
-        user_id: profileUserId,
-        updated_at: new Date().toISOString(),
-    }
+    if (profileError || !currentProfile) return { error: 'โหลดข้อมูลผู้ใช้งานไม่สำเร็จ กรุณาลองใหม่' }
 
-    // Only reset to pending if they were rejected
-    if (currentProfile?.status === 'rejected') {
-        updates.status = 'pending'
-        updates.reject_reason = null
-    }
-
-    const { error: updateError } = await (supabase as any)
+    const { error: updateError } = await supabase
         .from('profiles')
-        .update(updates)
+        .update({
+            title,
+            first_name: firstName,
+            last_name: lastName,
+            phone_number: phone,
+            department_id: departmentId,
+            user_id: profileUserId,
+            updated_at: new Date().toISOString(),
+        })
         .eq('id', user.id)
 
     if (updateError) {
-        console.error('Profile update error:', updateError)
-        return { error: 'เกิดข้อผิดพลาดในการบันทึกข้อมูล: ' + updateError.message }
+        return { error: 'บันทึกข้อมูลส่วนตัวไม่สำเร็จ กรุณาลองใหม่' }
     }
 
-    // 6. Notify Admin (only if they are actually becoming pending/newly submitted)
-    if (!currentProfile || currentProfile.status === 'pending' || currentProfile.status === 'rejected') {
-        await notifyNewRegistration(user.id)
+    if (currentProfile.status === 'rejected' ||
+        (!currentProfile.user_type && currentProfile.pending_user_type !== userType)) {
+        const { data: request, error } = await submitTypeRequest(supabase, userType)
+        if (error || !request) {
+            return { error: 'บันทึกข้อมูลส่วนตัวแล้ว แต่ส่งคำขอประเภทผู้ยืมไม่สำเร็จ กรุณาลองส่งอีกครั้ง' }
+        }
     }
 
-    return { success: true }
+    if (currentProfile.status !== 'approved') {
+        try {
+            await notifyNewRegistration(supabase, user.id, userType)
+        } catch {
+            console.error('[completeRegistration] Registration notification failed')
+        }
+        return { success: true, next: 'pending-approval' }
+    }
+
+    return { success: true, next: currentProfile.user_type ? 'return' : 'profile' }
 }
 
-export async function notifyNewRegistration(userId: string) {
-    const supabase = await createClient()
-
-    const { data: profile } = await (supabase as any)
+async function notifyNewRegistration(supabase: RegistrationClient, userId: string, requestedType: BorrowerType) {
+    const { data: profile } = await supabase
         .from('profiles')
-        .select('first_name, last_name, email, user_id, phone_number, user_type, departments(name)')
+        .select('first_name, last_name, email, user_id, phone_number, departments(name)')
         .eq('id', userId)
         .single()
 
     if (profile) {
         const fullName = `${profile.first_name || ''} ${profile.last_name || ''}`.trim()
-        const dept = profile.departments?.name || 'ไม่ระบุ'
+        const department = profile.departments as { name: string } | { name: string }[] | null
+        const dept = (Array.isArray(department) ? department[0] : department)?.name || 'ไม่ระบุ'
         const userIdCode = profile.user_id || 'ไม่ระบุ'
 
-        const userTypeThai: Record<string, string> = {
-            student: 'นักศึกษา',
-            lecturer: 'อาจารย์',
-            staff: 'บุคลากร'
-        }
-        const userTypeLabel = userTypeThai[profile.user_type] || profile.user_type || 'ผู้ใช้งาน'
+        const userTypeLabel = BORROWER_TYPE_LABELS[requestedType]
         const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
 
         const discordEmbed = {

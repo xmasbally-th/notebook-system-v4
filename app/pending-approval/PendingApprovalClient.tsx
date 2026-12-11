@@ -8,10 +8,12 @@ import Image from 'next/image'
 import { useToast } from '@/components/ui/toast'
 import { useSystemConfig } from '@/hooks/useSystemConfig'
 import { getSupabaseBrowserClient } from '@/lib/supabase-helpers'
+import { withAuthReturn } from '@/lib/auth-return'
+import { BorrowerTypeStatus } from '@/components/profile/BorrowerTypeRequest'
 
 const POLL_INTERVAL = 15000
 
-export default function PendingApprovalClient({ initialProfile }: { initialProfile: any }) {
+export default function PendingApprovalClient({ initialProfile, returnPath }: { initialProfile: any; returnPath: string | null }) {
     const router = useRouter()
     const toast = useToast()
     const [profile, setProfile] = useState<any>(initialProfile)
@@ -56,7 +58,7 @@ export default function PendingApprovalClient({ initialProfile }: { initialProfi
 
                 if (data.status === 'approved') {
                     setTimeout(() => {
-                        window.location.replace('/')
+                        window.location.replace(data.user_type ? returnPath || '/' : '/profile')
                     }, 1500)
                     return
                 }
@@ -72,7 +74,7 @@ export default function PendingApprovalClient({ initialProfile }: { initialProfi
             isMounted = false
             clearInterval(interval)
         }
-    }, [router, toast])
+    }, [returnPath, toast])
 
     const handleLogout = async () => {
         setLoggingOut(true)
@@ -80,7 +82,7 @@ export default function PendingApprovalClient({ initialProfile }: { initialProfi
         if (client) {
             await client.auth.signOut()
         }
-        router.replace('/login')
+        router.replace(withAuthReturn('/login', returnPath))
     }
 
     const isRejected = profile?.status === 'rejected'
@@ -192,7 +194,7 @@ export default function PendingApprovalClient({ initialProfile }: { initialProfi
                                     </h2>
                                     <p className="text-gray-500">
                                         การลงทะเบียนของคุณสำเร็จแล้ว!<br />
-                                        กรุณารอการอนุมัติจากเจ้าหน้าที่
+                                        กรุณารอให้ผู้ดูแลระบบตรวจสอบข้อมูลและประเภทผู้ยืม
                                     </p>
                                 </>
                             )}
@@ -242,8 +244,14 @@ export default function PendingApprovalClient({ initialProfile }: { initialProfi
                                     <span className="w-2 h-2 bg-amber-500 rounded-full animate-pulse delay-150"></span>
                                 </div>
                                 <span className="text-amber-700 font-medium text-sm">
-                                    กำลังรอการอนุมัติจากเจ้าหน้าที่
+                                    กำลังรอการอนุมัติจากผู้ดูแลระบบ
                                 </span>
+                            </div>
+                        )}
+
+                        {profile && (
+                            <div className="mb-6 rounded-xl border border-gray-200 p-4">
+                                <BorrowerTypeStatus profile={profile} />
                             </div>
                         )}
 
@@ -261,7 +269,7 @@ export default function PendingApprovalClient({ initialProfile }: { initialProfi
                         <div className="flex flex-col gap-3">
                             {isRejected ? (
                                 <Link
-                                    href="/register/complete-profile"
+                                    href={withAuthReturn('/register/complete-profile', returnPath)}
                                     className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-amber-500 hover:bg-amber-600 text-white font-medium rounded-xl transition-colors text-center shadow-sm"
                                 >
                                     <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">

@@ -9,13 +9,14 @@ import {
     Calendar, Search, Phone, Mail, Clock, Loader2, CheckCircle
 } from 'lucide-react'
 import { useToast } from '@/components/ui/toast'
+import { formatBangkokDate, formatLoanReturnTime, getLoanDaysOverdue } from '@/lib/domain/loan-deadline'
 
 export default function StaffOverduePage() {
     const queryClient = useQueryClient()
     const toast = useToast()
     const [searchTerm, setSearchTerm] = useState('')
 
-    // Fetch overdue loans (approved status and past end_date)
+    // Fetch approved loans past their Bangkok return deadline.
     const { data: overdueLoans, isLoading } = useQuery({
         queryKey: ['staff-overdue-loans'],
         staleTime: 30000,
@@ -40,55 +41,17 @@ export default function StaffOverduePage() {
             if (!response.ok) return []
 
             const loans = await response.json()
-            const today = new Date()
-            today.setHours(0, 0, 0, 0)
-
-            // Filter to only overdue
-            return loans.filter((loan: any) => {
-                const endDate = new Date(loan.end_date)
-                return endDate < today
-            })
+            const now = new Date()
+            return loans.filter((loan: any) => getLoanDaysOverdue(loan, now) > 0)
         }
     })
 
     // Send reminder mutation
     const sendReminderMutation = useMutation({
-        mutationFn: async ({ loanId, borrowerEmail, borrowerName, equipmentName, daysOverdue }: {
-            loanId: string
-            borrowerEmail: string
-            borrowerName: string
-            equipmentName: string
-            daysOverdue: number
-        }) => {
-            // Call server action to send system notifications, Discord and WeLPRU
+        mutationFn: async ({ loanId, borrowerName }: { loanId: string; borrowerName: string }) => {
             const { notifyOverdueLoan } = await import('@/app/notifications/actions')
-            const res = await notifyOverdueLoan(loanId, daysOverdue)
-            if (res && !res.success) {
-                throw new Error(res.error || 'Failed to send notification')
-            }
-
-            // Update loan with last reminder timestamp
-            const { url, key } = getSupabaseCredentials()
-            const { createBrowserClient } = await import('@supabase/ssr')
-            const client = createBrowserClient(url, key)
-            const { data: { session } } = await client.auth.getSession()
-
-            if (!session?.access_token) {
-                throw new Error('กรุณาเข้าสู่ระบบก่อน')
-            }
-
-            await fetch(`${url}/rest/v1/loanRequests?id=eq.${loanId}`, {
-                method: 'PATCH',
-                headers: {
-                    'apikey': key,
-                    'Authorization': `Bearer ${session.access_token}`,
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    last_reminder_at: new Date().toISOString()
-                })
-            })
-
+            const result = await notifyOverdueLoan(loanId)
+            if (!result.success) throw new Error(result.error || 'ส่งการแจ้งเตือนไม่สำเร็จ')
             return { borrowerName }
         },
         onSuccess: ({ borrowerName }) => {
@@ -96,6 +59,7 @@ export default function StaffOverduePage() {
             toast.success(`ส่งการแจ้งเตือนให้ ${borrowerName} เรียบร้อยแล้ว`)
         },
         onError: (error: any) => {
+            queryClient.invalidateQueries({ queryKey: ['staff-overdue-loans'] })
             toast.error(error.message || 'เกิดข้อผิดพลาด กรุณาลองใหม่')
         }
     })
@@ -112,29 +76,10 @@ export default function StaffOverduePage() {
         })
     }, [overdueLoans, searchTerm])
 
-    const calculateDaysOverdue = (endDate: string) => {
-        const end = new Date(endDate)
-        const today = new Date()
-        const diffTime = today.getTime() - end.getTime()
-        return Math.ceil(diffTime / (1000 * 60 * 60 * 24))
-    }
-
-    const formatDate = (dateString: string) => {
-        return new Date(dateString).toLocaleDateString('th-TH', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric'
-        })
-    }
-
     const handleSendReminder = (loan: any) => {
-        const daysOverdue = calculateDaysOverdue(loan.end_date)
         sendReminderMutation.mutate({
             loanId: loan.id,
-            borrowerEmail: loan.profiles?.email,
-            borrowerName: `${loan.profiles?.first_name} ${loan.profiles?.last_name}`,
-            equipmentName: loan.equipment?.name,
-            daysOverdue
+            borrowerName: `${loan.profiles?.first_name || ''} ${loan.profiles?.last_name || ''}`.trim() || 'ผู้ยืม'
         })
     }
 
@@ -175,6 +120,8 @@ export default function StaffOverduePage() {
         }
     }
 
+    const now = new Date()
+
     return (
         <div className="space-y-6">
             <StaffPageHeader title="รายการค้างคืน" subtitle="ติดตามและจัดการอุปกรณ์ที่เลยกำหนดคืน" />
@@ -202,7 +149,7 @@ export default function StaffOverduePage() {
                     <div className="flex items-center justify-between">
                         <div>
                             <p className="text-3xl font-extrabold">
-                                {filteredLoans.filter((l: any) => calculateDaysOverdue(l.end_date) >= 7).length}
+                                {filteredLoans.filter((loan: any) => getLoanDaysOverdue(loan, now) >= 7).length}
                             </p>
                             <p className="text-sm font-medium text-orange-100/90 mt-1">ค้างคืนวิกฤต {"(>= 7 วัน)"}</p>
                         </div>
@@ -297,7 +244,7 @@ export default function StaffOverduePage() {
                 ) : (
                     <div className="space-y-4">
                         {filteredLoans.map((loan: any) => {
-                            const daysOverdue = calculateDaysOverdue(loan.end_date)
+                            const daysOverdue = getLoanDaysOverdue(loan, now)
                             const severity = getOverdueSeverity(daysOverdue)
                             const hasReminder = loan.last_reminder_at
                             const borrowerName = `${loan.profiles?.first_name || ''} ${loan.profiles?.last_name || ''}`.trim()
@@ -377,8 +324,7 @@ export default function StaffOverduePage() {
                                                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-3 text-xs text-gray-500">
                                                     <span className="flex items-center gap-1">
                                                         <Calendar className="w-3.5 h-3.5 text-gray-400" />
-                                                        กำหนดคืน: {formatDate(loan.end_date)}
-                                                        {loan.return_time && ` ${loan.return_time.slice(0, 5)} น.`}
+                                                        กำหนดคืน: {formatBangkokDate(loan.end_date)} {formatLoanReturnTime(loan.return_time)} น.
                                                     </span>
                                                     <span className={`font-bold ${severity.text}`}>
                                                         (เกินกำหนดสะสม {daysOverdue} วัน)
@@ -393,7 +339,7 @@ export default function StaffOverduePage() {
                                                 {hasReminder ? (
                                                     <div className="space-y-0.5">
                                                         <p className="text-[10px] text-teal-600 font-semibold">🔔 แจ้งเตือนเสร็จสิ้น</p>
-                                                        <p>ล่าสุด: {formatDate(loan.last_reminder_at)}</p>
+                                                        <p>ล่าสุด: {formatBangkokDate(loan.last_reminder_at)}</p>
                                                     </div>
                                                 ) : (
                                                     <p className="text-gray-400">ยังไม่ได้รับการแจ้งเตือน</p>

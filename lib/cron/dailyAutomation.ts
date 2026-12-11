@@ -14,6 +14,8 @@
 import { createAdminClient } from '@/lib/supabase/server'
 import { sendDiscordNotification, sendWeLPRUNotification, type DiscordEmbed } from '@/lib/notifications'
 import { formatThaiDate } from '@/lib/formatThaiDate'
+import { computeBangkokDeadline, formatBangkokDate, formatLoanReturnTime, getBangkokDateStr, getLoanDaysOverdue } from '@/lib/domain/loan-deadline'
+import { recordLoanReminder } from '@/lib/loan-reminders'
 
 export interface AutomationTaskResult {
     totalEvaluated: number
@@ -31,29 +33,29 @@ export interface DailyAutomationResult {
 }
 
 const TWENTY_HOURS_MS = 20 * 60 * 60 * 1000
+const DAILY_PAGE_SIZE = 500
 
-/**
- * Returns YYYY-MM-DD in Asia/Bangkok timezone
- */
-function getBangkokDateStr(date: Date): string {
-    return new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Bangkok',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-    }).format(date)
+type DailyRow = { id: string }
+type DailyQuery<T extends DailyRow> = PromiseLike<{
+    data: T[] | null
+    error: { message: string } | null
+}> & {
+    order: (column: string) => DailyQuery<T>
+    limit: (count: number) => DailyQuery<T>
+    gt: (column: string, value: string) => DailyQuery<T>
 }
 
-/**
- * Computes exact deadline in Asia/Bangkok timezone (+07:00)
- */
-function computeBangkokDeadline(dateInput: string | Date, timeInput?: string | null): Date {
-    const d = new Date(dateInput)
-    const dateStr = getBangkokDateStr(d)
-    const cleanTime = timeInput
-        ? (timeInput.length === 5 ? `${timeInput}:00` : timeInput)
-        : '17:00:00'
-    return new Date(`${dateStr}T${cleanTime}+07:00`)
+async function readDailyRows<T extends DailyRow>(buildQuery: () => DailyQuery<T>): Promise<T[]> {
+    const rows: T[] = []
+    let after: string | undefined
+    for (;;) {
+        const query = buildQuery().order('id').limit(DAILY_PAGE_SIZE)
+        const { data, error } = await (after ? query.gt('id', after) : query)
+        if (error) throw new Error(error.message)
+        if (!data?.length) return rows
+        rows.push(...data)
+        after = data[data.length - 1].id
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -64,7 +66,7 @@ async function processOverdueLoans(admin: any, now: Date): Promise<AutomationTas
     const result: AutomationTaskResult = { totalEvaluated: 0, actionTaken: 0, errors: [] }
 
     try {
-        const { data: loans, error } = await admin
+        const loans = await readDailyRows<any>(() => admin
             .from('loanRequests')
             .select(`
                 id,
@@ -78,12 +80,7 @@ async function processOverdueLoans(admin: any, now: Date): Promise<AutomationTas
                 profiles!fk_loanrequests_profiles(id, first_name, last_name, email, phone_number, user_id, departments(name)),
                 equipment(id, name, equipment_number)
             `)
-            .eq('status', 'approved')
-
-        if (error) {
-            result.errors.push(`Fetch loans failed: ${error.message}`)
-            return result
-        }
+            .eq('status', 'approved'))
 
         if (!loans || loans.length === 0) return result
 
@@ -104,10 +101,8 @@ async function processOverdueLoans(admin: any, now: Date): Promise<AutomationTas
 
         for (const loan of loans) {
             try {
-                const deadline = computeBangkokDeadline(loan.end_date, loan.return_time)
-                if (now.getTime() <= deadline.getTime()) {
-                    continue // Not overdue
-                }
+                const daysOverdue = getLoanDaysOverdue(loan, now)
+                if (!daysOverdue) continue
 
                 // Check 20-hour idempotency
                 if (loan.last_reminder_at) {
@@ -117,9 +112,6 @@ async function processOverdueLoans(admin: any, now: Date): Promise<AutomationTas
                     }
                 }
 
-                const diffMs = now.getTime() - deadline.getTime()
-                const daysOverdue = Math.max(1, Math.floor(diffMs / (24 * 60 * 60 * 1000)))
-
                 const profile = loan.profiles as any
                 const equipment = loan.equipment as any
                 const borrowerName = `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim() || 'ไม่ทราบชื่อ'
@@ -127,18 +119,13 @@ async function processOverdueLoans(admin: any, now: Date): Promise<AutomationTas
                 const phone = profile?.phone_number || '-'
                 const equipmentName = equipment?.name || 'อุปกรณ์'
                 const equipmentNumber = equipment?.equipment_number || '-'
-                const timeStr = loan.return_time ? loan.return_time.slice(0, 5) : '17:00'
+                const timeStr = formatLoanReturnTime(loan.return_time)
 
-                // 1. Insert in-app DB notification
-                if (loan.user_id) {
-                    await admin.from('notifications').insert({
-                        user_id: loan.user_id,
-                        type: 'loan_overdue',
-                        title: 'แจ้งเตือน: เลยกำหนดคืนอุปกรณ์ ⚠️',
-                        message: `อุปกรณ์ ${equipmentName} (#${equipmentNumber}) เลยกำหนดส่งคืนมาแล้ว ${daysOverdue} วัน กรุณานำส่งคืนที่เคาน์เตอร์บริการโดยด่วนที่สุด`,
-                        related_entity_id: loan.id
-                    })
-                }
+                if (!await recordLoanReminder(admin, loan, now, {
+                    type: 'loan_overdue',
+                    title: 'แจ้งเตือน: เลยกำหนดคืนอุปกรณ์ ⚠️',
+                    message: `อุปกรณ์ ${equipmentName} (#${equipmentNumber}) เลยกำหนดส่งคืนมาแล้ว ${daysOverdue} วัน กรุณานำส่งคืนที่เคาน์เตอร์บริการโดยด่วนที่สุด`,
+                })) continue
 
                 // 2. WeLPRU Push Notification if user_id (Student/Staff code) exists
                 const studentWelpruId = profile?.user_id
@@ -151,12 +138,6 @@ async function processOverdueLoans(admin: any, now: Date): Promise<AutomationTas
                     })
                 }
 
-                // 3. Update last_reminder_at
-                await admin
-                    .from('loanRequests')
-                    .update({ last_reminder_at: now.toISOString() })
-                    .eq('id', loan.id)
-
                 overdueItems.push({
                     loanId: loan.id,
                     borrowerName,
@@ -165,7 +146,7 @@ async function processOverdueLoans(admin: any, now: Date): Promise<AutomationTas
                     equipmentName,
                     equipmentNumber,
                     daysOverdue,
-                    dueDateFormatted: formatThaiDate(loan.end_date),
+                    dueDateFormatted: formatBangkokDate(loan.end_date),
                     dueTimeStr: timeStr
                 })
 
@@ -217,7 +198,7 @@ async function processDueSoonLoans(admin: any, now: Date): Promise<AutomationTas
     const result: AutomationTaskResult = { totalEvaluated: 0, actionTaken: 0, errors: [] }
 
     try {
-        const { data: loans, error } = await admin
+        const loans = await readDailyRows<any>(() => admin
             .from('loanRequests')
             .select(`
                 id,
@@ -231,12 +212,7 @@ async function processDueSoonLoans(admin: any, now: Date): Promise<AutomationTas
                 profiles!fk_loanrequests_profiles(id, first_name, last_name, email, phone_number, user_id, departments(name)),
                 equipment(id, name, equipment_number)
             `)
-            .eq('status', 'approved')
-
-        if (error) {
-            result.errors.push(`Fetch loans failed: ${error.message}`)
-            return result
-        }
+            .eq('status', 'approved'))
 
         if (!loans || loans.length === 0) return result
 
@@ -261,12 +237,9 @@ async function processDueSoonLoans(admin: any, now: Date): Promise<AutomationTas
         for (const loan of loans) {
             try {
                 const deadline = computeBangkokDeadline(loan.end_date, loan.return_time)
-                // If already passed deadline, skip (handled in overdue)
-                if (deadline.getTime() <= now.getTime()) {
-                    continue
-                }
+                if (!(deadline.getTime() > now.getTime())) continue
 
-                const loanDueDateStr = getBangkokDateStr(new Date(loan.end_date))
+                const loanDueDateStr = getBangkokDateStr(deadline)
                 const isDueToday = loanDueDateStr === todayStr
                 const isDueTomorrow = loanDueDateStr === tomorrowStr
 
@@ -288,19 +261,14 @@ async function processDueSoonLoans(admin: any, now: Date): Promise<AutomationTas
                 const dept = profile?.departments?.name || '-'
                 const equipmentName = equipment?.name || 'อุปกรณ์'
                 const equipmentNumber = equipment?.equipment_number || '-'
-                const timeStr = loan.return_time ? loan.return_time.slice(0, 5) : '17:00'
+                const timeStr = formatLoanReturnTime(loan.return_time)
                 const dayText = isDueToday ? 'วันนี้' : 'วันพรุ่งนี้'
 
-                // 1. Insert in-app DB notification
-                if (loan.user_id) {
-                    await admin.from('notifications').insert({
-                        user_id: loan.user_id,
-                        type: 'loan_due_soon',
-                        title: `เตือนล่วงหน้า: ครบกำหนดคืนอุปกรณ์${dayText} ⏰`,
-                        message: `อุปกรณ์ ${equipmentName} (#${equipmentNumber}) มีกำหนดส่งคืน${dayText} (${formatThaiDate(loan.end_date)} เวลา ${timeStr} น.) กรุณาเตรียมนำส่งคืนที่เคาน์เตอร์`,
-                        related_entity_id: loan.id
-                    })
-                }
+                if (!await recordLoanReminder(admin, loan, now, {
+                    type: 'loan_due_soon',
+                    title: `เตือนล่วงหน้า: ครบกำหนดคืนอุปกรณ์${dayText} ⏰`,
+                    message: `อุปกรณ์ ${equipmentName} (#${equipmentNumber}) มีกำหนดส่งคืน${dayText} (${formatBangkokDate(deadline)} เวลา ${timeStr} น.) กรุณาเตรียมนำส่งคืนที่เคาน์เตอร์`,
+                })) continue
 
                 // 2. WeLPRU Push Notification if user_id exists
                 const studentWelpruId = profile?.user_id
@@ -313,12 +281,6 @@ async function processDueSoonLoans(admin: any, now: Date): Promise<AutomationTas
                     })
                 }
 
-                // 3. Update last_reminder_at
-                await admin
-                    .from('loanRequests')
-                    .update({ last_reminder_at: now.toISOString() })
-                    .eq('id', loan.id)
-
                 dueSoonItems.push({
                     loanId: loan.id,
                     borrowerName,
@@ -326,7 +288,7 @@ async function processDueSoonLoans(admin: any, now: Date): Promise<AutomationTas
                     equipmentName,
                     equipmentNumber,
                     targetDayText: dayText,
-                    dueDateFormatted: formatThaiDate(loan.end_date),
+                    dueDateFormatted: formatBangkokDate(deadline),
                     dueTimeStr: timeStr
                 })
 
@@ -366,35 +328,67 @@ async function processDueSoonLoans(admin: any, now: Date): Promise<AutomationTas
 // 3. Process Expired Reservations Cleanup
 // ─────────────────────────────────────────────────────────────────────────────
 
+type ExpirableReservation = {
+    id: string
+    user_id: string | null
+    start_date: string
+    end_date: string
+    return_time: string | null
+    status: 'pending' | 'approved' | 'ready'
+    updated_at: string | null
+    equipment: { name: string; equipment_number: string } | null
+}
+
+type ReservationRecipient = {
+    id: string
+    first_name: string | null
+    last_name: string | null
+    user_id: string | null
+    departments: { name: string } | null
+}
+
 async function processExpiredReservations(admin: any, now: Date): Promise<AutomationTaskResult> {
     const result: AutomationTaskResult = { totalEvaluated: 0, actionTaken: 0, errors: [] }
 
     try {
-        const { data: reservations, error } = await admin
+        const reservations = await readDailyRows<any>(() => admin
             .from('reservations')
             .select(`
                 id,
                 user_id,
-                equipment_id,
                 start_date,
                 end_date,
-                pickup_time,
                 return_time,
                 status,
-                profiles(id, first_name, last_name, email, phone_number, user_id, departments(name)),
-                equipment(id, name, equipment_number)
+                updated_at,
+                equipment(name, equipment_number)
             `)
-            .in('status', ['pending', 'approved', 'ready'])
-
-        if (error) {
-            result.errors.push(`Fetch reservations failed: ${error.message}`)
-            return result
-        }
+            .in('status', ['pending', 'approved', 'ready']))
 
         if (!reservations || reservations.length === 0) return result
 
         result.totalEvaluated = reservations.length
         const todayStr = getBangkokDateStr(now)
+        const due = (reservations as ExpirableReservation[]).filter(res =>
+            getBangkokDateStr(new Date(res.start_date)) < todayStr ||
+            computeBangkokDeadline(res.end_date, res.return_time).getTime() < now.getTime()
+        )
+        const recipientIds = Array.from(new Set(due.flatMap(res => res.user_id ? [res.user_id] : [])))
+        const recipients = new Map<string, ReservationRecipient>()
+        // Keep PostgREST's URL short even when many reservations expire together.
+        for (let offset = 0; offset < recipientIds.length; offset += 100) {
+            const { data: profiles, error: profileError } = await admin
+                .from('profiles')
+                .select('id, first_name, last_name, user_id, departments(name)')
+                .in('id', recipientIds.slice(offset, offset + 100))
+            if (profileError) {
+                result.errors.push(`Fetch reservation profiles failed: ${profileError.message}`)
+                return result
+            }
+            for (const profile of (profiles ?? []) as ReservationRecipient[]) {
+                recipients.set(profile.id, profile)
+            }
+        }
         const expiredItems: Array<{
             id: string
             reserverName: string
@@ -406,29 +400,17 @@ async function processExpiredReservations(admin: any, now: Date): Promise<Automa
 
         const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
 
-        for (const res of reservations) {
+        for (const res of due) {
             try {
-                // A reservation is expired if its scheduled start_date is before today in Bangkok,
-                // OR if its end_date has passed.
-                const resStartDateStr = getBangkokDateStr(new Date(res.start_date))
-                const resEndDeadline = computeBangkokDeadline(res.end_date, res.return_time)
-
-                const isPastPickupDay = resStartDateStr < todayStr
-                const isPastEndWindow = resEndDeadline.getTime() < now.getTime()
-
-                if (!isPastPickupDay && !isPastEndWindow) {
-                    continue // Still valid for today or future
-                }
-
-                const profile = res.profiles as any
-                const equipment = res.equipment as any
+                const profile = res.user_id ? recipients.get(res.user_id) : undefined
+                const equipment = res.equipment
                 const reserverName = `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim() || 'ไม่ทราบชื่อ'
                 const dept = profile?.departments?.name || '-'
                 const equipmentName = equipment?.name || 'อุปกรณ์'
                 const equipmentNumber = equipment?.equipment_number || '-'
 
-                // 1. Update reservation status to expired
-                const { error: updateErr } = await admin
+                // Match the observed state and version in the same update that expires the row.
+                const update = admin
                     .from('reservations')
                     .update({
                         status: 'expired',
@@ -436,21 +418,28 @@ async function processExpiredReservations(admin: any, now: Date): Promise<Automa
                         updated_at: now.toISOString()
                     })
                     .eq('id', res.id)
+                    .eq('status', res.status)
+                const current = res.updated_at === null
+                    ? update.is('updated_at', null)
+                    : update.eq('updated_at', res.updated_at)
+                const { data: expired, error: updateErr } = await current.select('id').maybeSingle()
 
                 if (updateErr) {
                     result.errors.push(`Update reservation ${res.id} failed: ${updateErr.message}`)
                     continue
                 }
+                if (!expired) continue
 
                 // 2. Insert in-app DB notification
                 if (res.user_id) {
-                    await admin.from('notifications').insert({
+                    const { error: notifyError } = await admin.from('notifications').insert({
                         user_id: res.user_id,
                         type: 'reservation_expired',
                         title: 'การจองถูกยกเลิกเนื่องจากเลยกำหนดรับ ⌛',
                         message: `การจองอุปกรณ์ ${equipmentName} (#${equipmentNumber}) ถูกยกเลิกอัตโนมัติเนื่องจากท่านไม่ได้มารับอุปกรณ์ตามวันเวลาที่กำหนด`,
                         related_entity_id: res.id
                     })
+                    if (notifyError) result.errors.push(`Notify reservation ${res.id} failed: ${notifyError.message}`)
                 }
 
                 // 3. WeLPRU push notification
@@ -525,7 +514,8 @@ export async function runDailyAutomation(): Promise<DailyAutomationResult> {
     const allErrors = [...overdue.errors, ...dueSoon.errors, ...expiredReservations.errors]
     const success = allErrors.length === 0
 
-    const summaryMessage = `รันงานอัตโนมัติสำเร็จ: เตือนค้างส่ง ${overdue.actionTaken} รายการ, เตือนใกล้ครบกำหนด ${dueSoon.actionTaken} รายการ, เคลียร์คิวจองหมดอายุ ${expiredReservations.actionTaken} รายการ`
+    const outcome = success ? 'รันงานอัตโนมัติสำเร็จ' : 'งานอัตโนมัติเสร็จโดยพบข้อผิดพลาด'
+    const summaryMessage = `${outcome} • เตือนค้างส่ง ${overdue.actionTaken} รายการ • เตือนใกล้ครบกำหนด ${dueSoon.actionTaken} รายการ • ยกเลิกคิวจองหมดอายุ ${expiredReservations.actionTaken} รายการ`
 
     console.log(`[DailyAutomation] Finished. Actions taken: ${totalActions}, Errors: ${allErrors.length}`)
 

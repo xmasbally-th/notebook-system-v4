@@ -172,7 +172,10 @@ export async function createEquipmentAction(input: EquipmentInput) {
 /**
  * Admin Action: Update equipment details
  */
-export async function updateEquipmentAction(id: string, input: EquipmentInput) {
+export async function updateEquipmentAction(
+    id: string,
+    input: Omit<EquipmentInput, 'status' | 'is_active'>,
+) {
     const auth = await requireAdmin()
     if (auth.error || !auth.user) {
         return { error: auth.error || 'ไม่มีสิทธิ์ดำเนินการ' }
@@ -196,13 +199,6 @@ export async function updateEquipmentAction(id: string, input: EquipmentInput) {
         return { error: 'หมายเลขครุภัณฑ์นี้มีอยู่แล้วในระบบ' }
     }
 
-    // Fetch old status to detect changes
-    const { data: oldData } = await adminClient
-        .from('equipment')
-        .select('status')
-        .eq('id', id)
-        .single()
-
     const { data: updated, error } = await adminClient
         .from('equipment')
         .update({
@@ -211,11 +207,9 @@ export async function updateEquipmentAction(id: string, input: EquipmentInput) {
             brand: input.brand || null,
             model: input.model || null,
             equipment_type_id: input.equipment_type_id || null,
-            status: input.status,
             location: input.location || null,
             specifications: input.specifications || null,
             images: input.images || [],
-            is_active: input.is_active ?? true,
             updated_at: new Date().toISOString(),
         })
         .eq('id', id)
@@ -226,38 +220,19 @@ export async function updateEquipmentAction(id: string, input: EquipmentInput) {
         return { error: error?.message || 'ไม่สามารถแก้ไขข้อมูลอุปกรณ์ได้' }
     }
 
-    const statusLabels: Record<string, string> = {
-        ready: 'พร้อมใช้งาน',
-        borrowed: 'ยืม',
-        reserved: 'จอง',
-        maintenance: 'บำรุงรักษา',
-        retired: 'เลิกใช้งาน',
-    }
-
-    let statusChangeText = ''
-    if (oldData && oldData.status !== input.status) {
-        statusChangeText = `\n🔄 **เปลี่ยนสถานะ:** จาก \`${statusLabels[oldData.status] || oldData.status}\` เป็น \`${statusLabels[input.status]}\``
-    }
-
     await notifyAndLog({
         discordMessage:
             `✏️ **แก้ไขข้อมูลอุปกรณ์ (Admin)**\n\n` +
             `📦 **อุปกรณ์:** ${updated.name}\n` +
-            `🔖 **รหัสครุภัณฑ์:** #${updated.equipment_number}${statusChangeText}\n` +
-            `👑 **ดำเนินการโดย:** Admin`,
-        discordType: input.status === 'maintenance' ? 'maintenance' : 'general',
+            `🔖 **รหัสครุภัณฑ์:** #${updated.equipment_number}`,
+        discordType: 'general',
         activity: {
             staffId: auth.user.id,
             staffRole: 'admin',
-            actionType: 'update_equipment' as any,
-            targetType: 'equipment' as any,
+            actionType: 'update_equipment',
+            targetType: 'equipment',
             targetId: updated.id,
-            details: {
-                name: updated.name,
-                equipment_number: updated.equipment_number,
-                old_status: oldData?.status,
-                new_status: input.status,
-            },
+            details: { name: updated.name, equipment_number: updated.equipment_number },
         },
     })
 
@@ -268,59 +243,60 @@ export async function updateEquipmentAction(id: string, input: EquipmentInput) {
     return { success: true }
 }
 
-/**
- * Admin Action: Delete equipment
- */
+export async function updateEquipmentAvailabilityAction(
+    id: string,
+    expected: { status: string | null; isActive: boolean | null },
+    next: { status: string; isActive: boolean },
+) {
+    const auth = await requireAdmin()
+    if (auth.error || !auth.user) {
+        return { error: auth.error || 'ไม่มีสิทธิ์ดำเนินการ' }
+    }
+
+    const { error } = await createAdminClient().rpc('set_equipment_availability_atomic', {
+        p_equipment_id: id,
+        p_actor_id: auth.user.id,
+        p_expected_status: expected.status,
+        p_expected_is_active: expected.isActive,
+        p_status: next.status,
+        p_is_active: next.isActive,
+    })
+
+    if (error) return { error: error.message }
+
+    revalidatePath('/equipment')
+    revalidatePath(`/equipment/${id}`)
+    revalidatePath('/admin/equipment')
+
+    return { success: true }
+}
+
+/** Retire equipment and keep its lending history. */
 export async function deleteEquipmentAction(id: string) {
     const auth = await requireAdmin()
     if (auth.error || !auth.user) {
         return { error: auth.error || 'ไม่มีสิทธิ์ดำเนินการ' }
     }
 
-    const adminClient = createAdminClient()
+    const { data: item, error } = await createAdminClient().rpc('retire_equipment_atomic', {
+        p_equipment_id: id,
+        p_actor_id: auth.user.id,
+    }).single<{ applied: boolean; equipment_name: string; equipment_number: string }>()
 
-    // Verify if equipment is currently borrowed or reserved
-    const { data: item } = await adminClient
-        .from('equipment')
-        .select('name, equipment_number, status')
-        .eq('id', id)
-        .single()
+    if (error || !item) return { error: error?.message || 'ปลดระวางอุปกรณ์ไม่สำเร็จ' }
 
-    if (!item) {
-        return { error: 'ไม่พบข้อมูลอุปกรณ์' }
+    if (item.applied) {
+        await notifyAndLog({
+            discordMessage:
+                `📦 **ปลดระวางอุปกรณ์ (Admin)**\n\n` +
+                `📦 **อุปกรณ์:** ${item.equipment_name}\n` +
+                `🔖 **รหัสครุภัณฑ์:** #${item.equipment_number}`,
+            discordType: 'general',
+        })
     }
-
-    if (item.status === 'borrowed' || item.status === 'reserved') {
-        return { error: 'ไม่สามารถลบอุปกรณ์ได้ เนื่องจากกำลังถูกยืมหรือจองอยู่' }
-    }
-
-    const { error } = await adminClient
-        .from('equipment')
-        .update({ is_active: false, status: 'retired' })
-        .eq('id', id)
-
-    if (error) {
-        return { error: error.message }
-    }
-
-    await notifyAndLog({
-        discordMessage:
-            `🗑️ **ลบอุปกรณ์ออกจากระบบ (Admin)**\n\n` +
-            `📦 **อุปกรณ์:** ${item.name}\n` +
-            `🔖 **รหัสครุภัณฑ์:** #${item.equipment_number}\n` +
-            `👑 **ดำเนินการโดย:** Admin`,
-        discordType: 'general',
-        activity: {
-            staffId: auth.user.id,
-            staffRole: 'admin',
-            actionType: 'soft_delete_data', // fallback to existing activity action
-            targetType: 'equipment' as any,
-            targetId: id,
-            details: { name: item.name, equipment_number: item.equipment_number },
-        },
-    })
 
     revalidatePath('/equipment')
+    revalidatePath(`/equipment/${id}`)
     revalidatePath('/admin/equipment')
 
     return { success: true }

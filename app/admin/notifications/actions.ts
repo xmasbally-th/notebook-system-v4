@@ -4,6 +4,7 @@ import { sendWeLPRUNotification, sendWeLPRUGroupBroadcast } from '@/lib/notifica
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { Database } from '@/supabase/types'
+import { requireAdmin } from '@/lib/auth-guard'
 
 async function getSupabaseServerClient() {
     const cookieStore = await cookies()
@@ -35,6 +36,9 @@ async function getSupabaseServerClient() {
 }
 
 export async function sendManualNotification(formData: FormData) {
+    const { error } = await requireAdmin()
+    if (error) return { success: false, error }
+
     try {
         const title = formData.get('title') as string
         const body = formData.get('body') as string

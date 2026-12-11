@@ -1,15 +1,14 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { X, User, Users, Calendar, Clock, Loader2, CheckCircle2, AlertCircle, Building2, Phone, Sparkles } from 'lucide-react'
 import { createFastCounterLoanAction, searchInternalProfiles } from '@/app/staff/counter/actions'
-import { formatThaiDate } from '@/lib/formatThaiDate'
 
 interface FastCounterBorrowModalProps {
     isOpen: boolean
     onClose: () => void
     equipment: any
-    onSuccess: (result: any) => void
+    onSuccess: (result: Extract<Awaited<ReturnType<typeof createFastCounterLoanAction>>, { success: true }>) => void
 }
 
 export default function FastCounterBorrowModal({
@@ -32,13 +31,14 @@ export default function FastCounterBorrowModal({
     const [externalPhone, setExternalPhone] = useState('')
 
     // Dates & Purpose
-    const today = new Date().toISOString().split('T')[0]
+    const today = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10)
     const [endDate, setEndDate] = useState(today)
     const [returnTime, setReturnTime] = useState('16:30')
     const [purpose, setPurpose] = useState('การบรรยายและฝึกอบรมเชิงปฏิบัติการ')
 
     const [isSubmitting, setIsSubmitting] = useState(false)
     const [errorMsg, setErrorMsg] = useState<string | null>(null)
+    const requestId = useRef<string | null>(null)
 
     // Debounced search for internal profiles
     useEffect(() => {
@@ -66,6 +66,7 @@ export default function FastCounterBorrowModal({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
+        if (isSubmitting) return
         setErrorMsg(null)
 
         if (borrowerType === 'internal' && !selectedUser) {
@@ -87,12 +88,16 @@ export default function FastCounterBorrowModal({
 
         try {
             const res = await createFastCounterLoanAction({
+                requestId: requestId.current ??= crypto.randomUUID(),
                 equipmentId: equipment.id,
                 borrowerType,
-                targetUserId: selectedUser?.id,
-                externalBorrowerName: externalName.trim(),
-                externalBorrowerOrg: externalOrg.trim(),
-                externalBorrowerPhone: externalPhone.trim(),
+                ...(borrowerType === 'internal'
+                    ? { targetUserId: selectedUser.id }
+                    : {
+                        externalBorrowerName: externalName.trim(),
+                        externalBorrowerOrg: externalOrg.trim(),
+                        externalBorrowerPhone: externalPhone.trim(),
+                    }),
                 purpose: purpose.trim(),
                 endDate,
                 returnTime
@@ -132,6 +137,7 @@ export default function FastCounterBorrowModal({
                     <button
                         type="button"
                         onClick={onClose}
+                        disabled={isSubmitting}
                         className="p-2 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-100 transition-all"
                     >
                         <X className="w-5 h-5" />

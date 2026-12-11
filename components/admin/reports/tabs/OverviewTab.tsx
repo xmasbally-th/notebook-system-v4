@@ -2,9 +2,8 @@
 
 import dynamic from 'next/dynamic'
 import ReportStatsCard from '@/components/admin/reports/ReportStatsCard'
-import ReportTable, { columnRenderers } from '@/components/admin/reports/ReportTable'
-import { ReportData } from '@/hooks/useReportData'
-import { exportOverdueReportCSV, exportPopularEquipmentCSV, calculatePercentage } from '@/lib/reports'
+import type { ReportOverview } from '@/hooks/useReportData'
+import { calculatePercentage } from '@/lib/reports'
 import { ClipboardList, Clock, AlertTriangle, Package, TrendingUp, Award, Building2, Layers } from 'lucide-react'
 
 // Dynamic imports for charts
@@ -13,11 +12,13 @@ const ReservationStatusPieChart = dynamic(() => import('@/components/admin/repor
 const EquipmentStatusPieChart = dynamic(() => import('@/components/admin/reports/ReportCharts').then(mod => ({ default: mod.EquipmentStatusPieChart })), { ssr: false })
 
 interface OverviewTabProps {
-    data: ReportData | undefined
+    data: ReportOverview | undefined
     isLoading: boolean
 }
 
 export default function OverviewTab({ data, isLoading }: OverviewTabProps) {
+    const specialLoans = data?.specialLoanSummary
+    const latestActive = specialLoans?.latestActive
     const statsCards = [
         {
             label: 'การยืมวันนี้',
@@ -275,39 +276,33 @@ export default function OverviewTab({ data, isLoading }: OverviewTabProps) {
                                 <>
                                     <div className="flex justify-between items-center py-1.5 border-b border-gray-50 text-sm">
                                         <span className="text-gray-500">การยืมพิเศษทั้งหมด</span>
-                                        <span className="font-semibold text-gray-800">{data?.specialLoanStats.total ?? 0} รายการ</span>
+                                        <span className="font-semibold text-gray-800">{specialLoans?.total ?? 0} รายการ</span>
                                     </div>
                                     <div className="flex justify-between items-center py-1.5 border-b border-gray-50 text-sm">
                                         <span className="text-gray-500">กำลังยืมอยู่ (Active)</span>
-                                        <span className="font-semibold text-orange-600">{data?.specialLoanStats.active ?? 0} รายการ</span>
+                                        <span className="font-semibold text-orange-600">{specialLoans?.active ?? 0} รายการ</span>
                                     </div>
                                     <div className="flex justify-between items-center py-1.5 border-b border-gray-50 text-sm">
                                         <span className="text-gray-500">คืนสินค้าเรียบร้อย</span>
-                                        <span className="font-semibold text-green-600">{data?.specialLoanStats.returned ?? 0} รายการ</span>
+                                        <span className="font-semibold text-green-600">{specialLoans?.returned ?? 0} รายการ</span>
                                     </div>
                                     <div className="flex justify-between items-center py-1.5 border-b border-gray-50 text-sm">
                                         <span className="text-gray-500">จำนวนอุปกรณ์ที่จ่ายออก</span>
-                                        <span className="font-semibold text-purple-600">{data?.specialLoanStats.totalEquipment ?? 0} ชิ้น</span>
+                                        <span className="font-semibold text-purple-600">{specialLoans?.totalEquipment ?? 0} ชิ้น</span>
                                     </div>
                                 </>
                             )}
 
                             {/* Latest active special loan notification */}
-                            {!isLoading && data?.specialLoanStats?.items?.some(l => l.status === 'active') && (
+                            {!isLoading && latestActive && (
                                 <div className="mt-4 p-3 bg-orange-50 border border-orange-100 rounded-xl">
                                     <div className="flex items-center justify-between mb-1">
                                         <span className="text-xs font-semibold text-orange-800">มีรายการยืมพิเศษที่ยังไม่คืน</span>
                                         <span className="w-2 h-2 rounded-full bg-orange-500 animate-ping"></span>
                                     </div>
-                                    {data.specialLoanStats.items
-                                        .filter(l => l.status === 'active')
-                                        .slice(0, 1)
-                                        .map(loan => (
-                                            <p key={loan.id} className="text-xs text-orange-700 truncate" title={`${loan.borrower_name} ยืม ${loan.equipment_type_name} ${loan.quantity} ชิ้น`}>
-                                                {loan.borrower_name} ยืม {loan.equipment_type_name} {loan.quantity} ชิ้น ({loan.purpose})
-                                            </p>
-                                        ))
-                                    }
+                                    <p className="text-xs text-orange-700 truncate" title={`${latestActive.borrower_name} ยืม ${latestActive.equipment_type_name} ${latestActive.quantity} ชิ้น`}>
+                                        {latestActive.borrower_name} ยืม {latestActive.equipment_type_name} {latestActive.quantity} ชิ้น ({latestActive.purpose})
+                                    </p>
                                 </div>
                             )}
                         </div>

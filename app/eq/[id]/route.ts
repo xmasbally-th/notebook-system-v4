@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { generateCounterToken } from '@/lib/counter-session'
 import { createAdminClient } from '@/lib/supabase/server'
 
@@ -9,30 +9,36 @@ import { createAdminClient } from '@/lib/supabase/server'
  * Supports both equipment UUID and equipment_number.
  */
 export async function GET(
-    request: NextRequest,
+    _request: Request,
     context: { params: Promise<{ id: string }> }
 ) {
     const { id: rawId } = await context.params
-    const origin = request.nextUrl.origin
-
-    let targetId = rawId
+    let targetId = rawId.toLowerCase()
     const isUuid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(rawId)
 
     if (!isUuid) {
+        const code = rawId.trim()
+        if (!code || code.length > 128) return new NextResponse('หมายเลขอุปกรณ์ไม่ถูกต้อง', { status: 404 })
+        const literal = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
         const adminClient = createAdminClient()
-        const { data } = await adminClient
+        const { data, error } = await adminClient
             .from('equipment')
             .select('id')
-            .or(`equipment_number.eq.${rawId},equipment_number.ilike.${rawId}`)
-            .maybeSingle()
-        if (data?.id) {
-            targetId = data.id
-        }
+            .filter('equipment_number', 'imatch', '^' + literal + '$')
+            .limit(2)
+        if (error) return new NextResponse('ค้นหาอุปกรณ์ไม่สำเร็จ กรุณาลองใหม่', { status: 503 })
+        if (data.length === 0) return new NextResponse('ไม่พบอุปกรณ์ตามหมายเลขนี้', { status: 404 })
+        if (data.length > 1) return new NextResponse('หมายเลขตรงกับอุปกรณ์หลายรายการ กรุณาตรวจสอบรหัสเต็ม', { status: 409 })
+        targetId = data[0].id
     }
 
     const token = generateCounterToken(targetId)
-    const destination = new URL(`/equipment/${encodeURIComponent(targetId)}?mode=counter&token=${encodeURIComponent(token)}`, origin)
+    const destination = `/equipment/${encodeURIComponent(targetId)}?${new URLSearchParams({ mode: 'counter', token })}`
 
-    return NextResponse.redirect(destination, 307)
+    // Keep the browser's host and the Auth cookies attached to that host.
+    return new NextResponse(null, {
+        status: 307,
+        headers: { Location: destination, 'Cache-Control': 'private, no-store' },
+    })
 }
 

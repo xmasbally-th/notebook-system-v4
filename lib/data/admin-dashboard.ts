@@ -20,6 +20,8 @@ export interface AdminPendingUser {
     last_name: string | null
     title: string | null
     user_type: string | null
+    pending_user_type: string | null
+    user_type_request_id: string | null
     phone_number: string | null
     user_id: string | null
     avatar_url: string | null
@@ -119,7 +121,7 @@ export async function getAdminDashboardData(): Promise<AdminDashboardData> {
             supabase.from('loanRequests').select('*', { count: 'exact', head: true }).eq('status', 'approved'),
             supabase.from('loanRequests').select('*', { count: 'exact', head: true }).eq('status', 'approved').lt('end_date', todayStr),
             supabase.from('reservations').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
-            supabase.from('profiles').select('id, email, first_name, last_name, title, user_type, phone_number, user_id, avatar_url, created_at, departments(name)').eq('status', 'pending').order('created_at', { ascending: false }).limit(6),
+            supabase.from('profiles').select('id, email, first_name, last_name, title, user_type, pending_user_type, user_type_request_id, phone_number, user_id, avatar_url, created_at, departments(name)').eq('status', 'pending').order('created_at', { ascending: false }).limit(6),
             supabase.from('loanRequests').select('id, start_date, end_date, return_time, reason, created_at, profiles!fk_loanrequests_profiles(first_name, last_name, email, phone_number, user_id), equipment(id, name, equipment_number)').eq('status', 'pending').order('created_at', { ascending: false }).limit(6),
             supabase.from('loanRequests').select('id, start_date, end_date, profiles!fk_loanrequests_profiles(first_name, last_name, email, phone_number, user_id), equipment(id, name, equipment_number)').eq('status', 'approved').lt('end_date', todayStr).order('end_date', { ascending: true }).limit(6),
             supabase.from('equipment').select('id, status, equipment_types(id, name)')

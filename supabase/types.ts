@@ -6,6 +6,28 @@ export type Json =
     | { [key: string]: Json | undefined }
     | Json[]
 
+type LoanNotificationDetails = {
+    borrower_id: string | null
+    equipment_name: string
+    equipment_number: string
+    borrower_first_name: string | null
+    borrower_last_name: string | null
+    borrower_notification_id: string | null
+}
+
+export type PickupReservationResult = (LoanNotificationDetails & {
+    applied: true
+    loan_id: string
+    start_date: string
+    end_date: string
+    department_name: string | null
+}) | { applied: false; loan_id: string }
+
+export type ReturnLoanResult = (LoanNotificationDetails & {
+    applied: true
+    return_condition: string
+}) | { applied: false; return_condition: string | null }
+
 export interface Database {
     public: {
         Tables: {
@@ -422,6 +444,35 @@ export interface Database {
             }
         }
         Functions: {
+            close_user_account: {
+                Args: { p_user_id: string; p_actor_id: string }
+                Returns: boolean
+            }
+            get_admin_report_overview: {
+                Args: { p_from: string; p_to: string; p_now: string }
+                Returns: {
+                    loan_stats: Json
+                    reservation_stats: Json
+                    equipment_stats: Json
+                    today_loans: number
+                    popular_equipment: Json
+                    department_stats: Json
+                    special_loan_summary: Json
+                }[]
+            }
+            get_staff_dashboard_counts: {
+                Args: { p_utc_day: string }
+                Returns: {
+                    total: number
+                    pending: number
+                    approved: number
+                    overdue: number
+                    pending_reservations: number
+                    today_borrowed: number
+                    today_returned: number
+                    today_due: number
+                }[]
+            }
             check_reservation_conflict: {
                 Args: {
                     target_equipment_id: string
@@ -429,6 +480,25 @@ export interface Database {
                     new_end_date: string
                 }
                 Returns: boolean
+            }
+            pickup_reservation_atomic: {
+                Args: {
+                    p_reservation_id: string
+                    p_actor_id: string
+                    p_source?: 'staff'
+                }
+                Returns: PickupReservationResult[]
+            }
+            return_loan_atomic: {
+                Args: {
+                    p_loan_id: string
+                    p_equipment_id: string
+                    p_condition: string
+                    p_notes: string | null
+                    p_actor_id: string
+                    p_source?: 'staff' | 'admin'
+                }
+                Returns: ReturnLoanResult[]
             }
         }
     }

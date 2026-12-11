@@ -67,7 +67,7 @@ export default function AdminSettingsClient({ initialConfig, initialEquipmentTyp
     const [templateUrl, setTemplateUrl] = useState<string | null>(null)
     const [isUploadingTemplate, setIsUploadingTemplate] = useState(false)
 
-    // Automation test state
+    // Manual automation run state
     const [isExecutingAutomation, setIsExecutingAutomation] = useState(false)
     const [automationResult, setAutomationResult] = useState<any>(null)
 
@@ -76,11 +76,11 @@ export default function AdminSettingsClient({ initialConfig, initialEquipmentTyp
         setAutomationResult(null)
         try {
             const res = await triggerDailyAutomationAction()
-            if (!res.success) {
-                alert(`เกิดข้อผิดพลาด: ${res.error || 'ไม่สามารถสั่งรันงานอัตโนมัติได้'}`)
+            if (res.result) {
+                setAutomationResult(res.result)
                 return
             }
-            setAutomationResult(res.result)
+            alert(`เกิดข้อผิดพลาด: ${res.error || 'ไม่สามารถสั่งรันงานอัตโนมัติได้'}`)
         } catch (err: any) {
             alert(`เกิดข้อผิดพลาด: ${err.message || 'ไม่สามารถสั่งรันงานอัตโนมัติได้'}`)
         } finally {

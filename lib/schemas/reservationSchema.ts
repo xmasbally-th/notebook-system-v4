@@ -13,25 +13,7 @@ export const submitReservationSchema = z.object({
     endDate: isoDateStringSchema,
     pickupTime: timeStringSchema.nullable().optional(),
     returnTime: timeStringSchema.nullable().optional(),
-}).refine(
-    (data) => {
-        const start = new Date(data.startDate)
-        const end = new Date(data.endDate)
-        start.setHours(0, 0, 0, 0)
-        end.setHours(0, 0, 0, 0)
-        return end >= start
-    },
-    { message: 'วันที่คืนต้องไม่ก่อนวันที่รับ', path: ['endDate'] }
-).refine(
-    (data) => {
-        const start = new Date(data.startDate)
-        const today = new Date()
-        start.setHours(0, 0, 0, 0)
-        today.setHours(0, 0, 0, 0)
-        return start >= today
-    },
-    { message: 'วันที่รับต้องไม่เป็นวันที่ผ่านมาแล้ว', path: ['startDate'] }
-)
+})
 
 // Schema สำหรับแปลงการจองเป็นการยืม
 export const convertReservationSchema = z.object({
@@ -54,14 +36,22 @@ export const markReadyReservationSchema = z.object({
     reservationId: uuidSchema,
 })
 
-// Schema สำหรับผู้ดูแลระบบแก้ไขการจอง
-export const adminUpdateReservationSchema = z.object({
+const reservationStatusSchema = z.enum(['pending', 'approved', 'ready', 'completed', 'rejected', 'cancelled', 'expired'])
+const adminReservationSnapshotSchema = z.object({
     reservationId: uuidSchema,
+    expectedStatus: reservationStatusSchema.nullable(),
+    expectedUpdatedAt: z.iso.datetime({ offset: true }).nullable(),
+})
+
+export type AdminReservationSnapshot = z.input<typeof adminReservationSnapshotSchema>
+
+// Schema สำหรับผู้ดูแลระบบแก้ไขการจอง
+export const adminUpdateReservationSchema = adminReservationSnapshotSchema.extend({
     startDate: isoDateStringSchema.optional(),
     endDate: isoDateStringSchema.optional(),
     pickupTime: timeStringSchema.nullable().optional(),
     returnTime: timeStringSchema.nullable().optional(),
-    status: z.enum(['pending', 'approved', 'ready', 'completed', 'rejected', 'cancelled', 'expired']).optional(),
+    status: reservationStatusSchema.optional(),
     rejectionReason: z.string().trim().nullable().optional(),
 }).refine(
     (data) => {
@@ -77,16 +67,15 @@ export const adminUpdateReservationSchema = z.object({
     { message: 'วันที่คืนต้องไม่ก่อนวันที่รับ', path: ['endDate'] }
 )
 
+export type AdminReservationEdit = z.input<typeof adminUpdateReservationSchema>
+
 // Schema สำหรับผู้ดูแลระบบยกเลิกการจอง
-export const adminForceCancelReservationSchema = z.object({
-    reservationId: uuidSchema,
+export const adminForceCancelReservationSchema = adminReservationSnapshotSchema.extend({
     reason: z.string().trim().optional(),
 })
 
 // Schema สำหรับผู้ดูแลระบบลบการจองถาวร
-export const adminDeleteReservationSchema = z.object({
-    reservationId: uuidSchema,
-})
+export const adminDeleteReservationSchema = adminReservationSnapshotSchema
 
 // Schema สำหรับ Query รายการจอง
 export const getReservationsQuerySchema = z.object({

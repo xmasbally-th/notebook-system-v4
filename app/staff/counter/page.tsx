@@ -1,6 +1,7 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useRef } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
     Camera,
     RotateCcw,
@@ -19,15 +20,21 @@ import StaffPageHeader from '@/components/staff/StaffPageHeader'
 import QrScannerModal from '@/components/scanner/QrScannerModal'
 import FastCounterBorrowModal from '@/components/staff/FastCounterBorrowModal'
 import { lookupEquipmentByCode } from './actions'
-import { returnLoan } from '@/app/staff/returns/actions'
+import { lookupStaffReturnLoan, returnLoan } from '@/app/staff/returns/actions'
+import StaffReturnMatches from '@/components/staff/StaffReturnMatches'
+import type { StaffReturnLoan } from '@/lib/staff-return-lookup'
 import { formatThaiDate } from '@/lib/formatThaiDate'
+import { formatRecordedReturnCondition } from '@/lib/domain/return-condition'
 
 type ScanAction = 'borrow' | 'return' | null
 
 export default function StaffCounterPage() {
+    const queryClient = useQueryClient()
     // Scanner state
     const [scannerAction, setScannerAction] = useState<ScanAction>(null)
-    const [isLookingUp, setIsLookingUp] = useState(false)
+    const [lookupAction, setLookupAction] = useState<ScanAction>(null)
+    const lookupPending = useRef(false)
+    const isLookingUp = lookupAction !== null
     const [lookupError, setLookupError] = useState<string | null>(null)
 
     // Manual input code state
@@ -37,10 +44,8 @@ export default function StaffCounterPage() {
     const [borrowModalEquipment, setBorrowModalEquipment] = useState<any | null>(null)
 
     // Return Modal state
-    const [returnModalData, setReturnModalData] = useState<{
-        equipment: any
-        activeLoan: any
-    } | null>(null)
+    const [returnModalData, setReturnModalData] = useState<StaffReturnLoan | null>(null)
+    const [returnChoices, setReturnChoices] = useState<StaffReturnLoan[]>([])
     const [returnCondition, setReturnCondition] = useState<'good' | 'damaged' | 'missing_parts'>('good')
     const [returnNotes, setReturnNotes] = useState('')
     const [isSubmittingReturn, setIsSubmittingReturn] = useState(false)
@@ -52,12 +57,31 @@ export default function StaffCounterPage() {
         details: string
     } | null>(null)
 
-    // Handle scanned or typed code
-    const handleCodeDetected = async (code: string, explicitAction?: ScanAction) => {
+    const openReturn = (loan: StaffReturnLoan) => {
+        setReturnChoices([])
+        setReturnCondition('good')
+        setReturnNotes('')
+        setReturnModalData(loan)
+    }
+
+    const handleCodeDetected = async (code: string, explicitAction?: ScanAction, allowPartial = false) => {
+        if (lookupPending.current) return
+        const action = explicitAction || scannerAction || 'borrow'
+        lookupPending.current = true
         setLookupError(null)
-        setIsLookingUp(true)
+        setReturnChoices([])
+        setLookupAction(action)
 
         try {
+            if (action === 'return') {
+                setScannerAction(null)
+                const result = await lookupStaffReturnLoan(code, allowPartial)
+                if (result.kind === 'exact') openReturn(result.loan)
+                else if (result.kind === 'choices') setReturnChoices(result.loans)
+                else setLookupError(result.kind === 'error' ? result.message : 'ไม่พบรายการยืมที่กำลังใช้งานสำหรับหมายเลขนี้')
+                return
+            }
+
             const res = await lookupEquipmentByCode(code)
             if (res.error || !res.equipment) {
                 setLookupError(res.error || 'ไม่พบข้อมูลอุปกรณ์')
@@ -65,41 +89,28 @@ export default function StaffCounterPage() {
             }
 
             const { equipment, activeLoan } = res
-            const preferredAction = explicitAction || scannerAction
-
-            if (preferredAction === 'return') {
-                // Return flow
-                if (!activeLoan) {
-                    setLookupError(`อุปกรณ์ #${equipment.equipment_number} (${equipment.name}) มีสถานะ "${equipment.status}" ไม่พบรายการยืมที่กำลังใช้งาน`)
-                    return
-                }
-                setReturnModalData({ equipment, activeLoan })
-            } else {
-                // Borrow flow (default)
-                if (equipment.status === 'borrowed' || activeLoan) {
-                    const borrowerName = activeLoan?.profiles
-                        ? `${activeLoan.profiles.first_name || ''} ${activeLoan.profiles.last_name || ''}`.trim()
-                        : 'ผู้ใช้อื่น'
-                    setLookupError(`อุปกรณ์ #${equipment.equipment_number} กำลังถูกยืมโดยคุณ ${borrowerName} (หากต้องการรับคืน กรุณากดปุ่มสแกนรับคืน)`)
-                    return
-                }
-
-                if (equipment.status !== 'ready' && equipment.status !== 'active') {
-                    setLookupError(`อุปกรณ์ #${equipment.equipment_number} ไม่พร้อมให้ยืม (สถานะปัจจุบัน: ${equipment.status})`)
-                    return
-                }
-
-                setBorrowModalEquipment(equipment)
+            if (equipment.status === 'borrowed' || activeLoan) {
+                const borrowerName = activeLoan?.profiles
+                    ? `${activeLoan.profiles.first_name || ''} ${activeLoan.profiles.last_name || ''}`.trim()
+                    : 'ผู้ใช้อื่น'
+                setLookupError(`อุปกรณ์ #${equipment.equipment_number} กำลังถูกยืมโดยคุณ ${borrowerName} (หากต้องการรับคืน กรุณากดปุ่มสแกนรับคืน)`)
+                return
             }
-        } catch (err: any) {
-            setLookupError(err?.message || 'เกิดข้อผิดพลาดในการตรวจสอบอุปกรณ์')
+            if (equipment.status !== 'ready' && equipment.status !== 'active') {
+                setLookupError(`อุปกรณ์ #${equipment.equipment_number} ไม่พร้อมให้ยืม (สถานะปัจจุบัน: ${equipment.status})`)
+                return
+            }
+            setBorrowModalEquipment(equipment)
+        } catch {
+            setLookupError('เกิดข้อผิดพลาดในการตรวจสอบอุปกรณ์')
         } finally {
-            setIsLookingUp(false)
+            lookupPending.current = false
+            setLookupAction(null)
             setScannerAction(null)
         }
     }
 
-    // Process Return Confirm
+    // Process return confirmation
     const handleConfirmReturn = async (e: React.FormEvent) => {
         e.preventDefault()
         if (!returnModalData) return
@@ -107,17 +118,20 @@ export default function StaffCounterPage() {
         setIsSubmittingReturn(true)
         try {
             const res = await returnLoan({
-                loanId: returnModalData.activeLoan.id,
+                loanId: returnModalData.id,
                 equipmentId: returnModalData.equipment.id,
                 condition: returnCondition,
                 notes: returnNotes || undefined
             })
 
             if (res.success) {
+                queryClient.setQueryData<StaffReturnLoan[]>(['staff-active-loans'], loans => loans?.filter(loan => loan.id !== returnModalData.id))
                 setRecentOperation({
                     type: 'return',
-                    title: `รับคืนอุปกรณ์ #${returnModalData.equipment.equipment_number} เรียบร้อยแล้ว`,
-                    details: `สภาพ: ${returnCondition === 'good' ? 'สภาพดี' : returnCondition === 'damaged' ? 'ชำรุด (ส่งซ่อม)' : 'ขาดชิ้นส่วน'} • อุปกรณ์พร้อมใช้งานทันที`
+                    title: res.applied
+                        ? `รับคืนอุปกรณ์ #${returnModalData.equipment.equipment_number} เรียบร้อยแล้ว`
+                        : `อุปกรณ์ #${returnModalData.equipment.equipment_number} ถูกบันทึกคืนแล้ว`,
+                    details: `สภาพ: ${formatRecordedReturnCondition(res.condition)}`
                 })
                 setReturnModalData(null)
                 setReturnNotes('')
@@ -136,7 +150,7 @@ export default function StaffCounterPage() {
         <div className="space-y-6 max-w-4xl mx-auto pb-16">
             <StaffPageHeader
                 title="จุดบริการเคาน์เตอร์ด่วน (Fast Counter Station)"
-                subtitle="สแกน QR Code เพื่อยืมด่วนให้ผู้ใช้/วิทยากรภายนอก หรือสแกนรับคืนเครื่องเสร็จใน 5 วินาที"
+                subtitle="สแกน QR หรือพิมพ์หมายเลขอุปกรณ์เพื่อยืมและรับคืนที่เคาน์เตอร์"
             />
 
             {/* Recent Operation Banner */}
@@ -204,7 +218,7 @@ export default function StaffCounterPage() {
                         disabled={isLookingUp}
                         className="w-full py-4 bg-white hover:bg-gray-50 text-indigo-700 font-bold text-sm sm:text-base rounded-2xl shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-2.5 active:scale-98"
                     >
-                        {isLookingUp && scannerAction === 'borrow' ? (
+                        {lookupAction === 'borrow' ? (
                             <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
                         ) : (
                             <Camera className="w-5 h-5 text-indigo-600" />
@@ -220,7 +234,7 @@ export default function StaffCounterPage() {
                     <div>
                         <div className="inline-flex items-center gap-2 px-3 py-1 bg-white/20 backdrop-blur-md rounded-full text-xs font-semibold mb-4">
                             <RotateCcw className="w-3.5 h-3.5" />
-                            <span>รับคืนด่วน 5 วินาที</span>
+                            <span>รับคืนอุปกรณ์</span>
                         </div>
                         <h2 className="text-xl sm:text-2xl font-black tracking-tight mb-2">
                             สแกนรับคืนอุปกรณ์
@@ -236,7 +250,7 @@ export default function StaffCounterPage() {
                         disabled={isLookingUp}
                         className="w-full py-4 bg-white hover:bg-gray-50 text-emerald-700 font-bold text-sm sm:text-base rounded-2xl shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-2.5 active:scale-98"
                     >
-                        {isLookingUp && scannerAction === 'return' ? (
+                        {lookupAction === 'return' ? (
                             <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
                         ) : (
                             <Camera className="w-5 h-5 text-emerald-600" />
@@ -265,7 +279,12 @@ export default function StaffCounterPage() {
                             type="text"
                             placeholder="พิมพ์หมายเลขครุภัณฑ์ เช่น 150 หรือ NB-001..."
                             value={manualCode}
-                            onChange={(e) => setManualCode(e.target.value)}
+                            onChange={(e) => {
+                                setManualCode(e.target.value)
+                                setReturnChoices([])
+                            }}
+                            aria-label="หมายเลขอุปกรณ์"
+                            disabled={isLookingUp}
                             className="w-full pl-4 pr-10 py-3 text-sm border border-gray-200 rounded-xl bg-gray-50/50 focus:bg-white font-medium"
                         />
                     </div>
@@ -283,7 +302,7 @@ export default function StaffCounterPage() {
                         <button
                             type="button"
                             onClick={() => {
-                                if (manualCode.trim()) handleCodeDetected(manualCode.trim(), 'return')
+                                if (manualCode.trim()) void handleCodeDetected(manualCode, 'return', true)
                             }}
                             disabled={!manualCode.trim() || isLookingUp}
                             className="px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-sm transition-all disabled:opacity-50"
@@ -294,12 +313,15 @@ export default function StaffCounterPage() {
                 </form>
             </div>
 
+            {lookupAction === 'return' && <p role="status" className="text-sm text-gray-700">กำลังค้นหารายการยืม…</p>}
+            <StaffReturnMatches loans={returnChoices} onSelect={openReturn} />
+
             {/* Scanner Modal */}
             <QrScannerModal
                 isOpen={scannerAction !== null}
                 onClose={() => setScannerAction(null)}
                 onScanSuccess={(code) => handleCodeDetected(code)}
-                autoCloseDelayMs={400}
+                autoCloseDelayMs={scannerAction === 'borrow' ? 400 : undefined}
                 title={scannerAction === 'return' ? 'สแกน QR เพื่อรับคืนอุปกรณ์' : 'สแกน QR เพื่อบันทึกการยืมด่วน'}
                 subtitle="ส่องกล้องสมาร์ทโฟนไปที่สติกเกอร์บนตัวเครื่องโน้ตบุ๊ค"
             />
@@ -313,8 +335,10 @@ export default function StaffCounterPage() {
                     onSuccess={(res) => {
                         setRecentOperation({
                             type: 'borrow',
-                            title: `บันทึกการยืม #${res.equipmentNumber} เรียบร้อยแล้ว`,
-                            details: `ผู้ยืม: ${res.borrowerName} • ส่งมอบเครื่องทันที`
+                            title: res.applied
+                                ? `บันทึกการยืม #${res.equipmentNumber} เรียบร้อยแล้ว`
+                                : `รายการยืม #${res.equipmentNumber} ถูกบันทึกไว้แล้ว`,
+                            details: `ผู้ยืม: ${res.borrowerName}`
                         })
                     }}
                 />
@@ -346,14 +370,14 @@ export default function StaffCounterPage() {
                                 </p>
                                 <p className="text-gray-500 text-xs">
                                     👤 ผู้ยืม:{' '}
-                                    {returnModalData.activeLoan.profiles
-                                        ? `${returnModalData.activeLoan.profiles.first_name || ''} ${returnModalData.activeLoan.profiles.last_name || ''}`.trim()
-                                        : returnModalData.activeLoan.reason?.includes('[วิทยากรภายนอก')
-                                        ? returnModalData.activeLoan.reason.split(']')[0].replace('[', '')
+                                    {returnModalData.profiles
+                                        ? `${returnModalData.profiles.first_name || ''} ${returnModalData.profiles.last_name || ''}`.trim()
+                                        : returnModalData.reason?.includes('[วิทยากรภายนอก')
+                                        ? returnModalData.reason.split(']')[0].replace('[', '')
                                         : 'ไม่ทราบชื่อ'}
                                 </p>
                                 <p className="text-gray-400 text-[11px]">
-                                    📅 กำหนดส่งคืนเดิม: {formatThaiDate(returnModalData.activeLoan.end_date)}
+                                    📅 กำหนดส่งคืนเดิม: {formatThaiDate(returnModalData.end_date)}
                                 </p>
                             </div>
 

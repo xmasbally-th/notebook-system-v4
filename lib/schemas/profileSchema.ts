@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { uuidSchema, thaiEnglishNameSchema, thaiPhoneSchema } from './commonSchema'
+import { BORROWER_TYPES } from '@/lib/borrower-type'
 
 /**
  * Profile Schemas
@@ -12,7 +13,7 @@ export const completeRegistrationSchema = z.object({
     firstName: thaiEnglishNameSchema,
     lastName: thaiEnglishNameSchema,
     phone: thaiPhoneSchema,
-    userType: z.string().trim().min(1, 'กรุณาเลือกประเภทผู้ใช้'),
+    userType: z.enum(BORROWER_TYPES, { message: 'กรุณาเลือกประเภทผู้ยืม' }),
     departmentId: uuidSchema,
     userId: z.string().trim().min(1, 'กรุณากรอกรหัสนักศึกษา/บุคลากร'),
 })
@@ -24,17 +25,25 @@ export const updateUserProfileSchema = z.object({
     lastName: thaiEnglishNameSchema.optional(),
     title: z.string().trim().optional(),
     phoneNumber: thaiPhoneSchema.optional(),
-    userType: z.string().trim().optional(),
     departmentId: uuidSchema.nullable().optional(),
     user_id: z.string().trim().optional(),
 })
 
 // Schema สำหรับเปลี่ยนสถานะผู้ใช้
-export const updateUserStatusSchema = z.object({
+export const accountStatusSchema = z.enum(['approved', 'rejected', 'pending'])
+export type AccountStatus = z.infer<typeof accountStatusSchema>
+
+const accountStatusSnapshotSchema = z.object({
     userId: uuidSchema,
-    newStatus: z.enum(['approved', 'rejected', 'pending'], {
-        message: 'สถานะไม่ถูกต้อง',
-    }),
+    expectedStatus: accountStatusSchema,
+    requestId: uuidSchema.nullable(),
+    isTypeApproved: z.boolean(),
+})
+export type AccountStatusSnapshot = z.infer<typeof accountStatusSnapshotSchema>
+
+export const updateUserStatusSchema = z.object({
+    account: accountStatusSnapshotSchema,
+    newStatus: accountStatusSchema,
     rejectReason: z.string().trim().optional().nullable(),
 })
 
@@ -48,10 +57,15 @@ export const updateUserRoleSchema = z.object({
 
 // Schema สำหรับเปลี่ยนสถานะผู้ใช้หลายคน
 export const bulkUpdateUserStatusSchema = z.object({
-    userIds: z.array(uuidSchema).min(1, 'กรุณาเลือกผู้ใช้อย่างน้อย 1 คน'),
-    newStatus: z.enum(['approved', 'rejected', 'pending'], {
-        message: 'สถานะไม่ถูกต้อง',
-    }),
+    accounts: z.array(accountStatusSnapshotSchema).min(1, 'กรุณาเลือกผู้ใช้อย่างน้อย 1 คน'),
+    newStatus: accountStatusSchema,
+})
+
+export const reviewBorrowerTypeSchema = z.object({
+    userId: uuidSchema,
+    requestId: uuidSchema,
+    decision: z.enum(['approve', 'reject']),
+    rejectReason: z.string().trim().max(500).optional(),
 })
 
 // Helper: ดึงข้อมูลจาก FormData สำหรับ Registration

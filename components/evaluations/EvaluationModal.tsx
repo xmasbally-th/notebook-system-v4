@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, type CSSProperties } from 'react'
 import { Star, X, Loader2, Send, AlertTriangle, Monitor, Handshake, Laptop } from 'lucide-react'
 import { createBrowserClient } from '@supabase/ssr'
 import confetti from 'canvas-confetti'
@@ -59,6 +59,7 @@ export default function EvaluationModal({ isOpen, onClose, loan, onSuccess, mand
     const [isSubmitting, setIsSubmitting] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [showCelebration, setShowCelebration] = useState(false)
+    const [viewportBounds, setViewportBounds] = useState<CSSProperties>()
     
     // Star Hover State tracker
     const [hoveredStars, setHoveredStars] = useState<Record<string, number>>({})
@@ -71,6 +72,27 @@ export default function EvaluationModal({ isOpen, onClose, loan, onSuccess, mand
             setError(null)
             setHoveredStars({})
             setShowCelebration(false)
+        }
+    }, [isOpen])
+
+    useEffect(() => {
+        const viewport = window.visualViewport
+        if (!isOpen || !viewport) return
+
+        const syncViewport = () => setViewportBounds({
+            top: viewport.offsetTop,
+            left: viewport.offsetLeft,
+            width: viewport.width,
+            height: viewport.height,
+            right: 'auto',
+            bottom: 'auto',
+        })
+        syncViewport()
+        viewport.addEventListener('resize', syncViewport)
+        viewport.addEventListener('scroll', syncViewport)
+        return () => {
+            viewport.removeEventListener('resize', syncViewport)
+            viewport.removeEventListener('scroll', syncViewport)
         }
     }, [isOpen])
 
@@ -147,7 +169,7 @@ export default function EvaluationModal({ isOpen, onClose, loan, onSuccess, mand
 
     if (showCelebration) {
         return (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm">
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm" style={viewportBounds}>
                 <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-8 text-center animate-in zoom-in duration-300">
                     <div className="text-6xl mb-4">🎉</div>
                     <h2 className="text-2xl font-bold text-gray-900 mb-2">ขอบคุณที่ช่วยประเมิน!</h2>
@@ -167,12 +189,13 @@ export default function EvaluationModal({ isOpen, onClose, loan, onSuccess, mand
 
     return (
         <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto"
+            className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm"
+            style={viewportBounds}
             onClick={mandatory ? undefined : onClose}
         >
-            <div className="bg-white rounded-none sm:rounded-2xl shadow-xl w-full max-w-2xl my-0 sm:my-8 h-full sm:h-auto sm:max-h-[calc(100vh-4rem)] flex flex-col transition-all duration-300" onClick={(e) => e.stopPropagation()}>
+            <div className="bg-white rounded-none sm:rounded-2xl shadow-xl w-full max-w-2xl h-full sm:h-auto sm:max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
                 {/* Header */}
-                <div className="flex items-center justify-between p-5 sm:p-6 border-b border-gray-150 sticky top-0 bg-white sm:rounded-t-2xl z-25 shadow-sm sm:shadow-none">
+                <div className="flex shrink-0 items-center justify-between p-5 sm:p-6 border-b border-gray-150 bg-white sm:rounded-t-2xl shadow-sm sm:shadow-none">
                     <div>
                         <h2 className="text-lg sm:text-xl font-bold text-gray-900 flex items-center gap-2">
                             <Star className="w-5 h-5 text-amber-500 fill-amber-500" />
@@ -193,7 +216,7 @@ export default function EvaluationModal({ isOpen, onClose, loan, onSuccess, mand
                 </div>
 
                 {/* Content */}
-                <div className="flex-1 p-5 sm:p-6 space-y-4 overflow-y-auto bg-gray-50/20">
+                <div className="flex-1 min-h-0 p-5 sm:p-6 space-y-4 overflow-y-auto bg-gray-50/20">
                     {/* Questions */}
                     <div className="space-y-3.5">
                         {QUESTIONS.map((q) => {
@@ -279,7 +302,7 @@ export default function EvaluationModal({ isOpen, onClose, loan, onSuccess, mand
                 </div>
 
                 {/* Footer */}
-                <div className="p-4 sm:p-5 border-t border-gray-150 bg-gray-50 sm:rounded-b-2xl flex justify-end gap-3 sticky bottom-0 z-20">
+                <div className="shrink-0 p-4 sm:p-5 border-t border-gray-150 bg-gray-50 sm:rounded-b-2xl flex justify-end gap-3">
                     {!mandatory && (
                         <button
                             onClick={onClose}

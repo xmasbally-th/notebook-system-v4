@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Calendar, ChevronDown } from 'lucide-react'
 import { getDateRangePresets } from '@/lib/reports'
-import { formatThaiDateShort } from '@/lib/formatThaiDate'
+import { formatReportDate, reportDateBoundary, reportDateKey } from '@/lib/report-calendar'
 
 interface DateRange {
     from: Date
@@ -15,30 +15,13 @@ interface ReportDateRangePickerProps {
     onChange: (range: DateRange) => void
 }
 
-const toLocalDateString = (date: Date): string => {
-    const year = date.getFullYear()
-    const month = String(date.getMonth() + 1).padStart(2, '0')
-    const day = String(date.getDate()).padStart(2, '0')
-    return `${year}-${month}-${day}`
-}
-
-const parseLocalDateString = (dateStr: string, isEnd = false): Date => {
-    const [year, month, day] = dateStr.split('-').map(Number)
-    const date = new Date(year, month - 1, day)
-    if (isEnd) {
-        date.setHours(23, 59, 59, 999)
-    } else {
-        date.setHours(0, 0, 0, 0)
-    }
-    return date
-}
-
 export default function ReportDateRangePicker({ value, onChange }: ReportDateRangePickerProps) {
     const [isOpen, setIsOpen] = useState(false)
-    const [activePreset, setActivePreset] = useState<string>('30 วันล่าสุด')
     const dropdownRef = useRef<HTMLDivElement>(null)
 
     const presets = getDateRangePresets()
+
+    const activePreset = presets.find(preset => preset.from.getTime() === value.from.getTime() && preset.to.getTime() === value.to.getTime())?.label ?? 'กำหนดเอง'
 
     // Close dropdown when clicking outside
     useEffect(() => {
@@ -52,7 +35,6 @@ export default function ReportDateRangePicker({ value, onChange }: ReportDateRan
     }, [])
 
     const handlePresetClick = (preset: { label: string; from: Date; to: Date }) => {
-        setActivePreset(preset.label)
         onChange({ from: preset.from, to: preset.to })
         setIsOpen(false)
     }
@@ -66,7 +48,7 @@ export default function ReportDateRangePicker({ value, onChange }: ReportDateRan
                 <Calendar className="w-4 h-4 text-gray-400" />
                 <span>{activePreset}</span>
                 <span className="text-gray-400 text-xs">
-                    ({formatThaiDateShort(value.from)} - {formatThaiDateShort(value.to)})
+                    ({formatReportDate(value.from, true)} - {formatReportDate(value.to, true)})
                 </span>
                 <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
             </button>
@@ -91,12 +73,11 @@ export default function ReportDateRangePicker({ value, onChange }: ReportDateRan
                         <div className="space-y-2">
                             <input
                                 type="date"
-                                value={toLocalDateString(value.from)}
+                                value={reportDateKey(value.from)}
                                 onChange={(e) => {
                                     if (e.target.value) {
-                                        const newFrom = parseLocalDateString(e.target.value, false)
+                                        const newFrom = reportDateBoundary(e.target.value, false)
                                         if (!isNaN(newFrom.getTime())) {
-                                            setActivePreset('กำหนดเอง')
                                             onChange({ from: newFrom, to: value.to })
                                         }
                                     }
@@ -105,12 +86,11 @@ export default function ReportDateRangePicker({ value, onChange }: ReportDateRan
                             />
                             <input
                                 type="date"
-                                value={toLocalDateString(value.to)}
+                                value={reportDateKey(value.to)}
                                 onChange={(e) => {
                                     if (e.target.value) {
-                                        const newTo = parseLocalDateString(e.target.value, true)
+                                        const newTo = reportDateBoundary(e.target.value, true)
                                         if (!isNaN(newTo.getTime())) {
-                                            setActivePreset('กำหนดเอง')
                                             onChange({ from: value.from, to: newTo })
                                         }
                                     }

@@ -28,9 +28,11 @@ interface MonthlyTabProps {
     data: ReportData | undefined
     isLoading: boolean
     dateRange?: { from: Date; to: Date }
+    loadForPrint?: () => Promise<ReportData>
+    printSignal?: AbortSignal
 }
 
-export default function MonthlyTab({ data, isLoading, dateRange }: MonthlyTabProps) {
+export default function MonthlyTab({ data, isLoading, dateRange, loadForPrint, printSignal }: MonthlyTabProps) {
     const [selectedMonthKey, setSelectedMonthKey] = useState<string>('')
     const [searchQuery, setSearchQuery] = useState<string>('')
     const deferredSearchQuery = useDeferredValue(searchQuery)
@@ -117,6 +119,7 @@ export default function MonthlyTab({ data, isLoading, dateRange }: MonthlyTabPro
     const formatDateTime = (dateStr: string) => {
         const d = new Date(dateStr)
         return d.toLocaleDateString('th-TH', {
+            timeZone: 'Asia/Bangkok',
             day: 'numeric',
             month: 'short',
             year: '2-digit',
@@ -145,7 +148,8 @@ export default function MonthlyTab({ data, isLoading, dateRange }: MonthlyTabPro
                     <div className="flex items-center gap-2">
                         {dateRange && (
                             <ReportPDFExport
-                                data={data}
+                                loadData={data ? loadForPrint : undefined}
+                                signal={printSignal}
                                 dateRange={dateRange}
                                 isLoading={isLoading}
                                 activeTab="monthly"

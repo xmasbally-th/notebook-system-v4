@@ -18,7 +18,8 @@ import {
     Search,
     AlertTriangle
 } from 'lucide-react'
-import { getSpecialLoans, completeSpecialLoan, cancelSpecialLoan, SpecialLoan } from '@/lib/specialLoans'
+import { getSpecialLoans, type SpecialLoan } from '@/lib/specialLoans'
+import { cancelSpecialLoan, completeSpecialLoan } from './actions'
 import SpecialLoanForm from '@/components/admin/SpecialLoanForm'
 import SpecialLoanPrint from '@/components/admin/SpecialLoanPrint'
 import { useSystemConfig } from '@/hooks/useSystemConfig'
@@ -46,11 +47,15 @@ export default function AdminSpecialLoansPage() {
     // Complete mutation
     const completeMutation = useMutation({
         mutationFn: completeSpecialLoan,
-        onSuccess: () => {
+        onSuccess: (result) => {
+            if (!result.success) {
+                alert(result.error || 'ไม่สามารถบันทึกการคืนได้')
+                return
+            }
             queryClient.invalidateQueries({ queryKey: ['special-loans'] })
             alert('บันทึกการคืนเรียบร้อยแล้ว')
         },
-        onError: (error: any) => {
+        onError: (error) => {
             alert(error?.message || 'เกิดข้อผิดพลาด')
         }
     })
@@ -58,11 +63,15 @@ export default function AdminSpecialLoansPage() {
     // Cancel mutation
     const cancelMutation = useMutation({
         mutationFn: cancelSpecialLoan,
-        onSuccess: () => {
+        onSuccess: (result) => {
+            if (!result.success) {
+                alert(result.error || 'ไม่สามารถยกเลิกได้')
+                return
+            }
             queryClient.invalidateQueries({ queryKey: ['special-loans'] })
             alert('ยกเลิกยืมพิเศษเรียบร้อยแล้ว')
         },
-        onError: (error: any) => {
+        onError: (error) => {
             alert(error?.message || 'เกิดข้อผิดพลาด')
         }
     })

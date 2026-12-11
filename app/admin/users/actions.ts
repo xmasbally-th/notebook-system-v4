@@ -10,70 +10,141 @@ import {
     updateUserRoleSchema,
     bulkUpdateUserStatusSchema,
     updateUserProfileSchema,
+    reviewBorrowerTypeSchema,
     uuidSchema
 } from '@/lib/schemas'
+import type { AccountStatus, AccountStatusSnapshot } from '@/lib/schemas/profileSchema'
 
-export async function updateUserStatus(
-    userId: string,
-    newStatus: 'approved' | 'rejected' | 'pending',
-    rejectReason?: string
+type NotificationProfile = {
+    email: string
+    title: string | null
+    first_name: string | null
+    last_name: string | null
+    user_id: string | null
+}
+
+const staleAccount = 'ข้อมูลผู้ใช้เปลี่ยนแล้ว กรุณาโหลดข้อมูลใหม่'
+type AdminClient = ReturnType<typeof createAdminClient>
+
+async function applyAccountStatus(
+    client: AdminClient,
+    account: AccountStatusSnapshot,
+    newStatus: AccountStatus,
+    actor: { id: string; role: string },
+    reason?: string | null,
 ) {
-    // 1. Zod Validation
-    const parsed = updateUserStatusSchema.safeParse({ userId, newStatus, rejectReason })
-    if (!parsed.success) {
-        return { error: parsed.error.issues[0]?.message || 'ข้อมูลไม่ถูกต้อง' }
+    if (account.expectedStatus === newStatus) return { error: staleAccount }
+    if (newStatus === 'approved' && !account.isTypeApproved) {
+        if (actor.role !== 'admin') return { error: 'ต้องให้ผู้ดูแลระบบอนุมัติประเภทผู้ยืมก่อน' }
+        if (!account.requestId) return { error: 'ผู้ใช้ยังไม่ได้ส่งประเภทผู้ยืมเพื่อขออนุมัติ' }
+        const { data, error } = await client.rpc('review_borrower_type_request', {
+            p_profile_id: account.userId,
+            p_request_id: account.requestId,
+            p_actor_id: actor.id,
+            p_approve: true,
+            p_approve_account: true,
+            p_expected_status: account.expectedStatus,
+        }).single<NotificationProfile>()
+        if (error || !data) return { error: error?.message ?? staleAccount }
+        return { user: data }
     }
 
-    // 2. Check Staff/Admin Permission
-    const auth = await requireStaff()
-    if (auth.error) return { error: auth.error }
+    const query = client.from('profiles')
+        .update({ status: newStatus, reject_reason: newStatus === 'rejected' ? reason || null : null })
+        .eq('id', account.userId)
+        .eq('status', account.expectedStatus)
+    if (actor.role === 'staff') query.eq('role', 'user')
+    if (newStatus === 'approved') query.not('user_type', 'is', null)
 
-    // Prevent self-status modification
-    if (userId === auth.user!.id) {
-        return { error: 'ไม่สามารถเปลี่ยนสถานะบัญชีของตัวเองได้' }
+    const { data, error } = await query.select('email, first_name, last_name, title, user_id')
+        .maybeSingle<NotificationProfile>()
+    if (error || !data) return { error: error?.message ?? staleAccount }
+    return { user: data }
+}
+
+async function notifyAccountStatus(
+    profiles: NotificationProfile[],
+    status: AccountStatus,
+    actorEmail?: string,
+    bulk = false,
+) {
+    if (status === 'pending' || profiles.length === 0) return
+    const approved = status === 'approved'
+    const names = profiles.map(p => [p.title, p.first_name, p.last_name].filter(Boolean).join(' '))
+    if (approved) {
+        await Promise.allSettled(profiles.map((profile, i) => sendApprovalEmail(profile.email, names[i])))
     }
 
-    // 3. Create admin client (requires SUPABASE_SERVICE_ROLE_KEY)
-    let adminClient
-    try {
-        adminClient = createAdminClient()
-    } catch (e: any) {
-        console.error('[updateUserStatus] createAdminClient failed:', e)
-        return { error: 'ไม่สามารถเชื่อมต่อฐานข้อมูลได้: กรุณาตั้งค่า SUPABASE_SERVICE_ROLE_KEY ในระบบ' }
-    }
+    const event = bulk
+        ? (approved ? 'อนุมัติบัญชีกลุ่ม' : 'ปฏิเสธบัญชีกลุ่ม') + ' (' + profiles.length + ' คน)'
+        : approved ? 'บัญชีได้รับการอนุมัติ' : 'บัญชีถูกปฏิเสธ'
+    const recipients = profiles.flatMap(p => p.user_id ? [p.user_id] : [])
+    await Promise.allSettled([
+        sendDiscordNotification(
+            (approved ? '✅' : '❌') + ' **' + event + '**\nผู้ใช้: ' +
+            (bulk ? names.join(', ') : names[0] + ' (' + profiles[0].email + ')') +
+            '\nโดย: ' + (actorEmail || 'Staff'),
+            'auth'
+        ),
+        ...(recipients.length ? [sendWeLPRUNotification({
+            userIds: recipients,
+            title: approved ? 'บัญชีได้รับการอนุมัติ 🎉' : 'บัญชีไม่ผ่านการอนุมัติ ❌',
+            body: approved
+                ? 'บัญชีของคุณผ่านการอนุมัติ คุณสามารถเริ่มใช้งานฟีเจอร์ยืมและจองอุปกรณ์ได้ทันที'
+                : 'บัญชีของคุณไม่ผ่านการอนุมัติสิทธิ์การใช้งาน กรุณาติดต่อผู้ดูแลระบบ',
+        })] : []),
+    ])
+}
 
-    // 4. Update Status and Rejection Reason
-    const updates = {
-        status: newStatus,
-        reject_reason: newStatus === 'rejected' ? (rejectReason || null) : null
-    }
-
-    const { error, data: updatedUser } = await adminClient
-        .from('profiles')
-        .update(updates)
-        .eq('id', userId)
-        .select('email, first_name, last_name, title, user_id')
-        .single()
-
-    if (error) return { error: error.message }
-
-    // 4. Send Notifications (Email, Discord, WeLPRU)
-    if (updatedUser) {
-        const fullName = `${updatedUser.title || ''}${updatedUser.first_name} ${updatedUser.last_name || ''}`.trim()
-        
-        if (newStatus === 'approved') {
-            try { await sendApprovalEmail(updatedUser.email, fullName) } catch (e) { console.error(e) }
-            try { await sendDiscordNotification(`✅ **บัญชีได้รับการอนุมัติ**\nผู้ใช้: ${fullName} (${updatedUser.email})\nโดย: ${auth.user?.email || 'Staff'}`, 'auth') } catch (e) { console.error(e) }
-            try { await sendWeLPRUNotification({ userIds: updatedUser.user_id ? [updatedUser.user_id] : [], title: 'บัญชีได้รับการอนุมัติ 🎉', body: 'บัญชีของคุณผ่านการอนุมัติ คุณสามารถเริ่มใช้งานฟีเจอร์ยืมและจองอุปกรณ์ได้ทันที' }) } catch (e) { console.error(e) }
-        } else if (newStatus === 'rejected') {
-            try { await sendDiscordNotification(`❌ **บัญชีถูกปฏิเสธ**\nผู้ใช้: ${fullName} (${updatedUser.email})\nโดย: ${auth.user?.email || 'Staff'}`, 'auth') } catch (e) { console.error(e) }
-            try { await sendWeLPRUNotification({ userIds: updatedUser.user_id ? [updatedUser.user_id] : [], title: 'บัญชีไม่ผ่านการอนุมัติ ❌', body: 'บัญชีของคุณไม่ผ่านการอนุมัติสิทธิ์การใช้งาน กรุณาติดต่อผู้ดูแลระบบ' }) } catch (e) { console.error(e) }
-        }
-    }
-
+function revalidateAccountLists() {
     revalidatePath('/admin/users')
     revalidatePath('/staff/users')
     revalidatePath('/admin')
+}
+
+export async function updateUserStatus(
+    account: AccountStatusSnapshot,
+    newStatus: AccountStatus,
+    rejectReason?: string
+) {
+    const parsed = updateUserStatusSchema.safeParse({ account, newStatus, rejectReason })
+    if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'ข้อมูลไม่ถูกต้อง' }
+
+    const { user, profile, error } = await requireStaff()
+    if (error || !user || !profile) return { error: error || 'ไม่มีสิทธิ์ดำเนินการ' }
+    if (parsed.data.account.userId === user.id) return { error: 'ไม่สามารถเปลี่ยนสถานะบัญชีของตัวเองได้' }
+
+    const result = await applyAccountStatus(createAdminClient(), parsed.data.account, newStatus,
+        { id: user.id, role: profile.role }, parsed.data.rejectReason)
+    if (!result.user) return { error: result.error }
+
+    await notifyAccountStatus([result.user], newStatus, user.email)
+    revalidateAccountLists()
+    return { success: true }
+}
+
+export async function reviewBorrowerTypeRequest(
+    userId: string,
+    requestId: string,
+    decision: 'approve' | 'reject',
+    rejectReason?: string,
+) {
+    const parsed = reviewBorrowerTypeSchema.safeParse({ userId, requestId, decision, rejectReason })
+    if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'ข้อมูลไม่ถูกต้อง' }
+
+    const { user, error: authError } = await requireAdmin()
+    if (authError || !user) return { error: authError || 'เฉพาะผู้ดูแลระบบเท่านั้น' }
+
+    const { error } = await createAdminClient().rpc('review_borrower_type_request', {
+        p_profile_id: parsed.data.userId,
+        p_request_id: parsed.data.requestId,
+        p_actor_id: user.id,
+        p_approve: parsed.data.decision === 'approve',
+        p_approve_account: false,
+        p_reject_reason: parsed.data.rejectReason || null,
+    }).single()
+    if (error) return { error: error.message }
+    revalidateAccountLists()
     return { success: true }
 }
 
@@ -107,85 +178,46 @@ export async function updateUserRole(userId: string, newRole: 'admin' | 'staff' 
     return { success: true }
 }
 
-// Bulk update multiple users' status
+// Each profile is committed independently and only successful rows are notified.
 export async function updateMultipleUserStatus(
-    userIds: string[],
-    newStatus: 'approved' | 'rejected' | 'pending'
+    accounts: AccountStatusSnapshot[],
+    newStatus: AccountStatus,
 ) {
-    // 1. Zod Validation
-    const parsed = bulkUpdateUserStatusSchema.safeParse({ userIds, newStatus })
-    if (!parsed.success) {
-        return { error: parsed.error.issues[0]?.message || 'ข้อมูลไม่ถูกต้อง' }
-    }
+    const parsed = bulkUpdateUserStatusSchema.safeParse({ accounts, newStatus })
+    if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'ข้อมูลไม่ถูกต้อง' }
 
-    // 2. Check Staff/Admin Permission
-    const auth = await requireStaff()
-    if (auth.error) return { error: auth.error }
-
-    // Prevent self-status modification in bulk update
-    if (userIds.includes(auth.user!.id)) {
+    const { user, profile, error } = await requireStaff()
+    if (error || !user || !profile) return { error: error || 'ไม่มีสิทธิ์ดำเนินการ' }
+    if (parsed.data.accounts.some(account => account.userId === user.id)) {
         return { error: 'ไม่สามารถเปลี่ยนสถานะบัญชีของตัวเองในรายการกลุ่มได้' }
     }
 
-    // 3. Create admin client (requires SUPABASE_SERVICE_ROLE_KEY)
-    let adminClient
-    try {
-        adminClient = createAdminClient()
-    } catch (e: any) {
-        console.error('[updateMultipleUserStatus] createAdminClient failed:', e)
-        return { error: 'ไม่สามารถเชื่อมต่อฐานข้อมูลได้: กรุณาตั้งค่า SUPABASE_SERVICE_ROLE_KEY ในระบบ' }
+    const unique = new Map(parsed.data.accounts.map(account => [account.userId, account]))
+    if (unique.size !== parsed.data.accounts.length) return { error: 'มีผู้ใช้ซ้ำในรายการที่เลือก' }
+
+    const client = createAdminClient()
+    const updated: NotificationProfile[] = []
+    const failures: { userId: string; error: string }[] = []
+    const actor = { id: user.id, role: profile.role }
+    const batchSize = 8
+    for (let start = 0; start < parsed.data.accounts.length; start += batchSize) {
+        const items = parsed.data.accounts.slice(start, start + batchSize)
+        const results = await Promise.allSettled(items.map(account => applyAccountStatus(client, account, newStatus, actor)))
+        results.forEach((result, i) => {
+            if (result.status === 'fulfilled' && result.value.user) {
+                updated.push(result.value.user)
+            } else {
+                failures.push({
+                    userId: items[i].userId,
+                    error: result.status === 'fulfilled' ? result.value.error || staleAccount : 'ไม่สามารถบันทึกผลได้',
+                })
+            }
+        })
     }
 
-    // 4. Get users for email/discord notification
-    let usersToNotify: any[] = []
-    if (newStatus === 'approved' || newStatus === 'rejected') {
-        const { data } = await adminClient
-            .from('profiles')
-            .select('id, email, first_name, last_name, title')
-            .in('id', userIds)
-
-        usersToNotify = data || []
-    }
-
-    // 4. Batch Update Status
-    const { error } = await adminClient
-        .from('profiles')
-        .update({ status: newStatus })
-        .in('id', userIds)
-
-    if (error) return { error: error.message }
-
-    // 5. Send Notifications
-    if (usersToNotify.length > 0) {
-        if (newStatus === 'approved') {
-            // Email
-            const emailPromises = usersToNotify.map(u => {
-                const fullName = `${u.title || ''}${u.first_name} ${u.last_name || ''}`.trim()
-                return sendApprovalEmail(u.email, fullName)
-            })
-            await Promise.allSettled(emailPromises)
-            
-            // Discord & WeLPRU
-            try {
-                const names = usersToNotify.map(u => `${u.first_name} ${u.last_name || ''}`).join(', ')
-                await sendDiscordNotification(`✅ **อนุมัติบัญชีกลุ่ม (${usersToNotify.length} คน)**\nผู้ใช้: ${names}\nโดย: ${auth.user?.email || 'Staff'}`, 'auth')
-                const ids = usersToNotify.map(u => u.id)
-                await sendWeLPRUNotification({ userIds: ids, title: 'บัญชีได้รับการอนุมัติ 🎉', body: 'บัญชีของคุณผ่านการอนุมัติ คุณสามารถเริ่มใช้งานฟีเจอร์ยืมและจองอุปกรณ์ได้ทันที' })
-            } catch (e) { console.error(e) }
-        } else if (newStatus === 'rejected') {
-            try {
-                const names = usersToNotify.map(u => `${u.first_name} ${u.last_name || ''}`).join(', ')
-                await sendDiscordNotification(`❌ **ปฏิเสธบัญชีกลุ่ม (${usersToNotify.length} คน)**\nผู้ใช้: ${names}\nโดย: ${auth.user?.email || 'Staff'}`, 'auth')
-                const ids = usersToNotify.map(u => u.id)
-                await sendWeLPRUNotification({ userIds: ids, title: 'บัญชีไม่ผ่านการอนุมัติ ❌', body: 'บัญชีของคุณไม่ผ่านการอนุมัติสิทธิ์การใช้งาน กรุณาติดต่อผู้ดูแลระบบ' })
-            } catch (e) { console.error(e) }
-        }
-    }
-
-    revalidatePath('/admin/users')
-    revalidatePath('/staff/users')
-    revalidatePath('/admin')
-    return { success: true, count: userIds.length }
+    await notifyAccountStatus(updated, newStatus, user.email, true)
+    revalidateAccountLists()
+    return { success: failures.length === 0, count: updated.length, failures }
 }
 
 // Update user profile information
@@ -196,7 +228,6 @@ export async function updateUserProfile(
         last_name?: string
         title?: string
         phone_number?: string
-        user_type?: string
         department_id?: string | null
         user_id?: string
     }
@@ -208,7 +239,6 @@ export async function updateUserProfile(
         lastName: data.last_name,
         title: data.title,
         phoneNumber: data.phone_number,
-        userType: data.user_type,
         departmentId: data.department_id,
         user_id: data.user_id
     })
@@ -231,7 +261,6 @@ export async function updateUserProfile(
             last_name: data.last_name,
             title: data.title,
             phone_number: data.phone_number,
-            user_type: data.user_type,
             department_id: data.department_id,
             user_id: data.user_id,
             updated_at: new Date().toISOString()
@@ -244,86 +273,20 @@ export async function updateUserProfile(
     return { success: true }
 }
 
-// Delete user - uses admin client to bypass RLS
-export async function deleteUser(userId: string) {
-    // 1. Zod Validation
+export async function closeUserAccount(userId: string) {
     const parsed = uuidSchema.safeParse(userId)
-    if (!parsed.success) {
-        return { success: false, error: 'ID ผู้ใช้ไม่ถูกต้อง' }
-    }
+    if (!parsed.success) return { success: false, error: 'ID ผู้ใช้ไม่ถูกต้อง' }
 
-    // 2. Check Admin Permission
-    const { user: currentUser, error: guardError } = await requireAdmin()
-    if (guardError) return { success: false, error: guardError }
+    const { user, error: authError } = await requireAdmin()
+    if (!user || authError) return { success: false, error: authError || 'ไม่มีสิทธิ์ดำเนินการ' }
+    if (user.id === parsed.data) return { success: false, error: 'ไม่สามารถปิดบัญชีของตัวเองได้' }
 
-    // 3. Prevent self-deletion
-    if (userId === currentUser!.id) {
-        return { success: false, error: 'ไม่สามารถลบบัญชีของตัวเองได้' }
-    }
+    const { error } = await createAdminClient().rpc('close_user_account', {
+        p_user_id: parsed.data,
+        p_actor_id: user.id,
+    })
+    if (error) return { success: false, error: 'ปิดบัญชีไม่สำเร็จ กรุณาโหลดข้อมูลใหม่' }
 
-    // 4. Use admin client to bypass RLS for delete operations
-    const adminClient = createAdminClient()
-
-    // 5. Check for blocking conditions (Active Loans/Reservations)
-    const { count: activeLoanCount, error: loanError } = await adminClient
-        .from('loanRequests')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', userId)
-        .eq('status', 'approved')
-
-    if (loanError) return { success: false, error: `ไม่สามารถตรวจสอบการยืมได้: ${loanError.message}` }
-    if (activeLoanCount && activeLoanCount > 0) {
-        return { success: false, error: `ไม่สามารถลบผู้ใช้ได้ เนื่องจากยังมีรายการยืมที่ "กำลังยืม" อยู่ (กรุณาทำรายการคืนก่อน)` }
-    }
-
-    const { count: activeResCount, error: resError } = await adminClient
-        .from('reservations')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', userId)
-        .in('status', ['approved', 'ready'])
-
-    if (resError) return { success: false, error: `ไม่สามารถตรวจสอบการจองได้: ${resError.message}` }
-    if (activeResCount && activeResCount > 0) {
-        return { success: false, error: `ไม่สามารถลบผู้ใช้ได้ เนื่องจากยังมีรายการจองที่ "อนุมัติแล้ว/รอรับของ" (กรุณาทำรายการหรือยกเลิกก่อน)` }
-    }
-
-    // 6. Delete/Update related records (Cleanup logic)
-    await Promise.all([
-        adminClient.from('loanRequests').update({ approved_by: null }).eq('approved_by', userId),
-        adminClient.from('reservations').update({ approved_by: null }).eq('approved_by', userId),
-        adminClient.from('reservations').update({ ready_by: null }).eq('ready_by', userId),
-        adminClient.from('reservations').update({ completed_by: null }).eq('completed_by', userId),
-        adminClient.from('special_loan_requests').update({ created_by: null }).eq('created_by', userId),
-        adminClient.from('special_loan_requests').update({ approved_by: null }).eq('approved_by', userId),
-        adminClient.from('data_backups').update({ created_by: null }).eq('created_by', userId),
-        adminClient.from('staff_activity_log').update({ staff_id: null }).eq('staff_id', userId),
-        adminClient.from('staff_activity_log').update({ target_user_id: null }).eq('target_user_id', userId)
-    ])
-
-    // Delete user's data (History)
-    await Promise.all([
-        adminClient.from('loanRequests').delete().eq('user_id', userId),
-        adminClient.from('reservations').delete().eq('user_id', userId),
-        adminClient.from('notifications').delete().eq('user_id', userId),
-        adminClient.from('evaluations').delete().eq('user_id', userId)
-    ])
-
-    // 7. Finally delete the user profile and auth user
-    const { error: profileError } = await adminClient
-        .from('profiles')
-        .delete()
-        .eq('id', userId)
-
-    if (profileError) {
-        return { success: false, error: `ไม่สามารถลบโปรไฟล์ได้: ${profileError.message}` }
-    }
-
-    const { error: deleteAuthError } = await adminClient.auth.admin.deleteUser(userId)
-    if (deleteAuthError) {
-        return { success: false, error: `ลบโปรไฟล์สำเร็จ แต่ลบใน Auth ไม่สำเร็จ: ${deleteAuthError.message}` }
-    }
-
-    revalidatePath('/admin/users')
+    revalidateAccountLists()
     return { success: true }
 }
-

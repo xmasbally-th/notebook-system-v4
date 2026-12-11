@@ -26,6 +26,7 @@ import { approveLoan, rejectLoan } from '@/app/staff/loans/actions'
 import { convertReservationToLoanAction } from '@/app/staff/reservations/actions'
 import { lookupEquipmentByCode } from '@/app/staff/counter/actions'
 import { returnLoan } from '@/app/staff/returns/actions'
+import { formatRecordedReturnCondition } from '@/lib/domain/return-condition'
 import QrScannerModal from '@/components/scanner/QrScannerModal'
 import FastCounterBorrowModal from '@/components/staff/FastCounterBorrowModal'
 
@@ -191,10 +192,13 @@ export default function StaffDashboardClient({
             })
 
             if (res.success) {
+                const recordedCondition = formatRecordedReturnCondition(res.condition)
                 setRecentOperation({
                     type: 'return',
-                    title: `รับคืนอุปกรณ์ #${returnModalData.equipment.equipment_number} สำเร็จ`,
-                    details: `สภาพ: ${returnCondition === 'good' ? 'สภาพดี' : returnCondition === 'damaged' ? 'ชำรุด (ส่งซ่อม)' : 'ขาดชิ้นส่วน'} • บันทึกเข้าคลังพร้อมใช้งานทันที`
+                    title: res.applied
+                        ? `รับคืนอุปกรณ์ #${returnModalData.equipment.equipment_number} สำเร็จ`
+                        : `อุปกรณ์ #${returnModalData.equipment.equipment_number} มีบันทึกรับคืนแล้ว`,
+                    details: `สภาพที่บันทึก ${recordedCondition}`
                 })
                 setReturnModalData(null)
                 setReturnNotes('')
@@ -1113,8 +1117,10 @@ export default function StaffDashboardClient({
                     onSuccess={(res) => {
                         setRecentOperation({
                             type: 'borrow',
-                            title: `บันทึกการยืม #${res.equipmentNumber} สำเร็จ`,
-                            details: `ผู้ยืม: ${res.borrowerName} • ส่งมอบเครื่องเรียบร้อยแล้ว`
+                            title: res.applied
+                                ? `บันทึกการยืม #${res.equipmentNumber} สำเร็จ`
+                                : `รายการยืม #${res.equipmentNumber} ถูกบันทึกไว้แล้ว`,
+                            details: `ผู้ยืม: ${res.borrowerName}`
                         })
                         router.refresh()
                     }}

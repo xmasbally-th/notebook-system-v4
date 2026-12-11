@@ -4,7 +4,7 @@ import Image from 'next/image'
 import dynamic from 'next/dynamic'
 import { ReportData, StaffActivityItem } from '@/hooks/useReportData'
 import { exportToCSV } from '@/lib/reports'
-import { formatThaiDateTime } from '@/lib/formatThaiDate'
+import { formatReportDateTime } from '@/lib/report-calendar'
 import { getActionTypeLabel, getActionTypeIcon } from '@/lib/staffActivityLog'
 import { User } from 'lucide-react'
 
@@ -29,7 +29,7 @@ export default function ActivityTab({ data, isLoading }: ActivityTabProps) {
                 activity.staff_name,
                 getActionTypeLabel(activity.action_type as any),
                 activity.target_type,
-                formatThaiDateTime(new Date(activity.created_at))
+                formatReportDateTime(new Date(activity.created_at))
             ])
         })
     }
@@ -148,7 +148,7 @@ export default function ActivityTab({ data, isLoading }: ActivityTabProps) {
                                             </span>
                                         </td>
                                         <td className="px-6 py-4 text-sm text-gray-500">
-                                            {formatThaiDateTime(new Date(activity.created_at))}
+                                            {formatReportDateTime(new Date(activity.created_at))}
                                         </td>
                                     </tr>
                                 ))

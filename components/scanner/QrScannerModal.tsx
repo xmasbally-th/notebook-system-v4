@@ -12,6 +12,7 @@ interface QrScannerModalProps {
     subtitle?: string
     processingText?: string
     autoCloseDelayMs?: number
+    renderManualLookup?: (code: string) => React.ReactNode
 }
 
 export default function QrScannerModal({
@@ -21,7 +22,8 @@ export default function QrScannerModal({
     title = 'สแกน QR Code / บาร์โค้ดอุปกรณ์',
     subtitle = 'ส่องกล้องสมาร์ทโฟนไปที่สติกเกอร์บนตัวเครื่องโน้ตบุ๊ค',
     processingText,
-    autoCloseDelayMs
+    autoCloseDelayMs,
+    renderManualLookup
 }: QrScannerModalProps) {
     const rawId = useId()
     const containerId = `qr-reader-${rawId.replace(/[:]/g, '')}`
@@ -503,8 +505,9 @@ export default function QrScannerModal({
                                 disabled={!manualCode.trim()}
                                 className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-xl shadow-md disabled:opacity-50 disabled:bg-gray-400 transition-all cursor-pointer"
                             >
-                                ดำเนินการต่อ
+                                {renderManualLookup ? 'ใช้รหัสเต็ม' : 'ดำเนินการต่อ'}
                             </button>
+                            {renderManualLookup?.(manualCode)}
                         </form>
                     )}
                 </div>

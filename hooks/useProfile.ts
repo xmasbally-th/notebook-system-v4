@@ -3,29 +3,27 @@
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase/client'
 import type { Database } from '@/supabase/types'
+import { useCurrentUserId } from './useCurrentUserId'
 
 type Profile = Database['public']['Tables']['profiles']['Row']
 
 export function useProfile(userId?: string) {
+    const currentUserId = useCurrentUserId()
+    const targetUserId = userId || currentUserId
     return useQuery({
-        queryKey: ['profile', userId || 'current'],
+        queryKey: ['profile', targetUserId ?? null],
+        enabled: Boolean(targetUserId),
         staleTime: 30000, // 30 seconds
         retry: 1,
-        queryFn: async (): Promise<Profile | null> => {
+        queryFn: async ({ signal }): Promise<Profile | null> => {
             try {
-                let targetUserId = userId
-
-                // If no userId provided, fetch current user from auth
-                if (!targetUserId) {
-                    const { data: { user }, error: userError } = await supabase.auth.getUser()
-                    if (userError || !user) return null
-                    targetUserId = user.id
-                }
+                if (!targetUserId) return null
 
                 const { data, error } = await supabase
                     .from('profiles')
                     .select('*')
                     .eq('id', targetUserId)
+                    .abortSignal(signal)
                     .single()
 
                 if (error) {

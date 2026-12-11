@@ -7,7 +7,7 @@ import { getSupabaseCredentials } from '@/lib/supabase-helpers'
 import { Database } from '@/supabase/types'
 import AdminPageHeader from '@/components/admin/AdminPageHeader'
 import {
-    Plus, Edit, Trash2, Search, Package,
+    Plus, Edit, Search, Package,
     CheckCircle, Users, Wrench, Archive,
     AlertTriangle, Filter, Copy, Layers,
     Calendar, Printer
@@ -34,7 +34,7 @@ export default function AdminEquipmentList() {
     const [searchTerm, setSearchTerm] = useState('')
     const [selectedStatus, setSelectedStatus] = useState('all')
     const [selectedType, setSelectedType] = useState('all')
-    const [deleteId, setDeleteId] = useState<string | null>(null)
+    const [retireId, setRetireId] = useState<string | null>(null)
     const [showBatchModal, setShowBatchModal] = useState(false)
     const [currentPage, setCurrentPage] = useState(1)
     const [pageSize, setPageSize] = useState(10)
@@ -83,15 +83,15 @@ export default function AdminEquipmentList() {
         }
     })
 
-    // Delete mutation using server action
-    const deleteMutation = useMutation({
+    // Retire equipment using the server action
+    const retireMutation = useMutation({
         mutationFn: async (id: string) => {
             const res = await deleteEquipmentAction(id)
             if (res.error) throw new Error(res.error)
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['equipment'] })
-            setDeleteId(null)
+            setRetireId(null)
         }
     })
 
@@ -102,11 +102,11 @@ export default function AdminEquipmentList() {
     // Stats
     const stats = queryResult?.stats || { total: 0, ready: 0, borrowed: 0, reserved: 0, maintenance: 0, retired: 0 }
 
-    const handleDelete = async (id: string) => {
+    const handleRetire = async (id: string) => {
         try {
-            await deleteMutation.mutateAsync(id)
+            await retireMutation.mutateAsync(id)
         } catch (err: any) {
-            alert('ไม่สามารถลบได้: ' + err.message)
+            alert('ปลดระวางไม่สำเร็จ: ' + err.message)
         }
     }
 
@@ -442,11 +442,13 @@ export default function AdminEquipmentList() {
                                                             <Edit className="w-4 h-4" />
                                                         </Link>
                                                         <button
-                                                            onClick={() => setDeleteId(item.id)}
-                                                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                                                            title="ลบ"
+                                                            onClick={() => setRetireId(item.id)}
+                                                            disabled={item.status === 'retired'}
+                                                            aria-label="ปลดระวางอุปกรณ์"
+                                                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                                                            title="ปลดระวางอุปกรณ์"
                                                         >
-                                                            <Trash2 className="w-4 h-4" />
+                                                            <Archive className="w-4 h-4" />
                                                         </button>
                                                     </div>
                                                 </td>
@@ -519,10 +521,12 @@ export default function AdminEquipmentList() {
                                                         แก้ไข
                                                     </Link>
                                                     <button
-                                                        onClick={() => setDeleteId(item.id)}
-                                                        className="flex items-center justify-center gap-1.5 px-3 py-2 bg-red-100 text-red-600 text-sm font-medium rounded-lg hover:bg-red-200 transition-colors"
+                                                        onClick={() => setRetireId(item.id)}
+                                                        disabled={item.status === 'retired'}
+                                                        aria-label="ปลดระวางอุปกรณ์"
+                                                        className="flex items-center justify-center gap-1.5 px-3 py-2 bg-red-100 text-red-600 text-sm font-medium rounded-lg hover:bg-red-200 transition-colors disabled:opacity-50"
                                                     >
-                                                        <Trash2 className="w-4 h-4" />
+                                                        <Archive className="w-4 h-4" />
                                                     </button>
                                                 </div>
                                             </div>
@@ -606,31 +610,30 @@ export default function AdminEquipmentList() {
                 </Link>
             </div>
 
-            {/* Delete Confirmation Modal */}
-            {deleteId && (
+            {/* Retirement confirmation */}
+            {retireId && (
                 <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
                     <div className="bg-white rounded-xl p-6 max-w-sm w-full mx-4 shadow-xl">
                         <div className="flex items-center gap-3 text-red-600 mb-4">
                             <AlertTriangle className="w-6 h-6" />
-                            <h3 className="text-lg font-semibold">ยืนยันการลบอุปกรณ์</h3>
+                            <h3 className="text-lg font-semibold">ยืนยันการปลดระวางอุปกรณ์</h3>
                         </div>
                         <p className="text-sm text-gray-600 mb-6">
-                            คุณต้องการลบอุปกรณ์นี้หรือไม่? การดำเนินการนี้ไม่สามารถเลิกทำได้
-                            และอาจส่งผลกระทบต่อประวัติการยืม
+                            อุปกรณ์จะหยุดให้ยืมและจอง ประวัติการใช้งานยังเก็บไว้
                         </p>
                         <div className="flex justify-end gap-3">
                             <button
-                                onClick={() => setDeleteId(null)}
+                                onClick={() => setRetireId(null)}
                                 className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
                             >
                                 ยกเลิก
                             </button>
                             <button
-                                onClick={() => handleDelete(deleteId)}
-                                disabled={deleteMutation.isPending}
+                                onClick={() => handleRetire(retireId)}
+                                disabled={retireMutation.isPending}
                                 className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-50"
                             >
-                                {deleteMutation.isPending ? 'กำลังลบ...' : 'ลบอุปกรณ์'}
+                                {retireMutation.isPending ? 'กำลังปลดระวาง...' : 'ปลดระวางอุปกรณ์'}
                             </button>
                         </div>
                     </div>

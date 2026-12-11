@@ -132,27 +132,13 @@ export function useEquipmentAvailability(equipmentId: string) {
 
             const accessToken = await getAccessToken()
 
-            // Fetch reservations
-            const resResponse = await fetch(
-                `${url}/rest/v1/reservations?equipment_id=eq.${equipmentId}&status=in.(pending,approved,ready)&select=id,start_date,end_date,pickup_time,return_time,status`,
-                {
-                    headers: {
-                        'apikey': key,
-                        'Authorization': `Bearer ${accessToken || key}`
-                    }
-                }
-            )
-
-            // Fetch loans
-            const loanResponse = await fetch(
-                `${url}/rest/v1/loanRequests?equipment_id=eq.${equipmentId}&status=in.(pending,approved)&select=id,start_date,end_date,return_time,status`,
-                {
-                    headers: {
-                        'apikey': key,
-                        'Authorization': `Bearer ${accessToken || key}`
-                    }
-                }
-            )
+            const headers = { apikey: key, Authorization: 'Bearer ' + (accessToken || key) }
+            const [resResponse, loanResponse] = await Promise.all([
+                fetch(url + '/rest/v1/reservations?equipment_id=eq.' + equipmentId +
+                    '&status=in.(pending,approved,ready)&select=id,start_date,end_date,pickup_time,return_time,status', { headers }),
+                fetch(url + '/rest/v1/loanRequests?equipment_id=eq.' + equipmentId +
+                    '&status=in.(pending,approved)&select=id,start_date,end_date,return_time,status', { headers }),
+            ])
 
             const reservations = resResponse.ok ? await resResponse.json() : []
             const loans = loanResponse.ok ? await loanResponse.json() : []

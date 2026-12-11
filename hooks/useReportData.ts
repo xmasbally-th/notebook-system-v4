@@ -1,8 +1,12 @@
 'use client'
 
-import { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { reportDateBoundary, reportDateKey } from '@/lib/report-calendar'
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { getSupabaseCredentials } from '@/lib/supabase-helpers'
+import { fetchReportRows } from '@/lib/report-pagination'
+import { observeReportSession, type ReportSession } from '@/lib/report-session'
 import { supabase } from '@/lib/supabase/client'
 import {
     calculateLoanStats,
@@ -17,43 +21,13 @@ import {
     getDueDate
 } from '@/lib/reportDataProcessors'
 
-// Token caching to eliminate redundant concurrent getSession calls
-let cachedToken: { token: string | null; expiry: number } | null = null
-let pendingTokenPromise: Promise<string | null> | null = null
-
-async function getAccessToken(): Promise<string | null> {
-    const now = Date.now()
-    if (cachedToken && cachedToken.expiry > now) {
-        return cachedToken.token
-    }
-    if (pendingTokenPromise) {
-        return pendingTokenPromise
-    }
-
-    pendingTokenPromise = (async () => {
-        try {
-            const { data: { session } } = await supabase.auth.getSession()
-            const token = session?.access_token || null
-            cachedToken = { token, expiry: Date.now() + 30000 } // Cache for 30s
-            return token
-        } catch {
-            return null
-        } finally {
-            pendingTokenPromise = null
-        }
-    })()
-
-    return pendingTokenPromise
-}
-
-// Helper fetch function using Supabase credentials
-async function fetchSupabase<T = any>(endpoint: string): Promise<T> {
+async function getReportCredentials(session: ReportSession | null) {
     const { url, key } = getSupabaseCredentials()
-    const token = await getAccessToken()
-
-    if (!url || !key || !token) {
+    if (!url || !key || !session) {
         throw new Error('Missing credentials')
     }
+    const token = await session.readToken()
+    session.signal.throwIfAborted()
 
     const headers = {
         'apikey': key,
@@ -61,12 +35,12 @@ async function fetchSupabase<T = any>(endpoint: string): Promise<T> {
         'Content-Type': 'application/json'
     }
 
-    const res = await fetch(`${url}/rest/v1/${endpoint}`, { headers })
-    if (!res.ok) {
-        const text = await res.text()
-        throw new Error(`Failed to fetch ${endpoint}: ${text || res.statusText}`)
-    }
-    return res.json()
+    return { url, headers }
+}
+
+async function fetchSupabase<T extends unknown[]>(session: ReportSession | null, endpoint: string): Promise<T> {
+    const { url, headers } = await getReportCredentials(session)
+    return fetchReportRows<T>(url, endpoint, headers, session?.signal)
 }
 
 // Type exports
@@ -255,240 +229,289 @@ export interface ReportData {
     specialLoanStats: SpecialLoanStats
 }
 
+export interface ReportOverview {
+    loanStats: LoanStats
+    reservationStats: ReservationStats
+    equipmentStats: EquipmentStats
+    todayLoans: number
+    popularEquipment: PopularEquipment[]
+    departmentStats: ReportData['departmentStats']
+    specialLoanSummary: Omit<SpecialLoanStats, 'items'> & {
+        latestActive: Pick<SpecialLoanItem, 'id' | 'borrower_name' | 'equipment_type_name' | 'quantity' | 'purpose'> | null
+    }
+}
+
+// The named projections match the additive overview RPC. Raw report data uses
+// the separate paginated queries below.
+interface OverviewRow {
+    loan_stats: LoanStats
+    reservation_stats: ReservationStats
+    equipment_stats: EquipmentStats
+    today_loans: number
+    popular_equipment: PopularEquipment[]
+    department_stats: ReportOverview['departmentStats']
+    special_loan_summary: ReportOverview['specialLoanSummary']
+}
+
+async function fetchOverview(session: ReportSession | null, from: string, to: string): Promise<ReportOverview> {
+    const { url, headers } = await getReportCredentials(session)
+    const response = await fetch(`${url.replace(/\/$/, '')}/rest/v1/rpc/get_admin_report_overview`, {
+        method: 'POST',
+        headers: { ...headers, Accept: 'application/vnd.pgrst.object+json' },
+        body: JSON.stringify({ p_from: from, p_to: to, p_now: new Date().toISOString() }),
+        signal: session?.signal
+    })
+    if (!response.ok) throw new Error('โหลดข้อมูลภาพรวมรายงานไม่สำเร็จ')
+
+    const row: OverviewRow = await response.json()
+    return {
+        loanStats: row.loan_stats,
+        reservationStats: row.reservation_stats,
+        equipmentStats: row.equipment_stats,
+        todayLoans: row.today_loans,
+        popularEquipment: row.popular_equipment,
+        departmentStats: row.department_stats,
+        specialLoanSummary: row.special_loan_summary
+    }
+}
+
+function reportDetailQueries(session: ReportSession | null, from: string, to: string) {
+    const filter = `created_at=gte.${from}&created_at=lte.${to}`
+    const detailQuery = (parts: string[], endpoint: string, staleTime = 60000) => ({
+        queryKey: [...(session?.queryKey ?? ['admin-report', 0]), ...parts],
+        staleTime,
+        queryFn: () => fetchSupabase<any[]>(session, endpoint)
+    })
+    return {
+        loans: detailQuery(['report-loans', from, to], `loanRequests?select=id,status,created_at,start_date,end_date,return_time,returned_at,user_id,equipment_id&${filter}`),
+        reservations: detailQuery(['report-reservations', from, to], `reservations?select=id,status,created_at,user_id,equipment_id&${filter}`),
+        equipment: detailQuery(['report-equipment'], 'equipment?select=id,name,equipment_number,status,equipment_type_id,brand,model', 5 * 60000),
+        overdue: detailQuery(['report-overdue-raw'], 'loanRequests?select=id,created_at,start_date,end_date,return_time,user_id,equipment_id,profiles!fk_loanrequests_profiles(first_name,last_name,email,avatar_url,department:departments(name)),equipment:equipment_id(name,equipment_number)&status=eq.approved'),
+        profiles: detailQuery(['report-profiles'], 'profiles?status=eq.approved&select=id,email,first_name,last_name,avatar_url,department:departments(name),role,status', 5 * 60000),
+        equipmentTypes: detailQuery(['report-equipment-types'], 'equipment_types?select=id,name,icon&order=name.asc', 10 * 60000),
+        staffActivity: detailQuery(['report-staff-activity', from, to], `staff_activity_log?select=id,staff_id,staff_role,action_type,target_type,target_id,created_at,details&${filter}&order=created_at.desc`),
+        specialLoans: detailQuery(['report-special-loans', from, to], `special_loan_requests?select=id,borrower_id,borrower_name,external_borrower_org,equipment_type_name,quantity,equipment_numbers,loan_date,return_date,purpose,status,returned_at,created_at&${filter}&order=created_at.desc`)
+    }
+}
+
 export function useReportData(dateRange: DateRange, activeTab: string = 'overview') {
-    const fromDate = dateRange.from.toISOString()
-    const toDate = dateRange.to.toISOString()
-
-    const today = useMemo(() => {
-        const d = new Date()
-        d.setHours(0, 0, 0, 0)
-        return d
-    }, [])
-
-    // 1. Loans query (core)
-    const loansQuery = useQuery({
-        queryKey: ['report-loans', fromDate, toDate],
-        staleTime: 60000,
-        queryFn: () => fetchSupabase<any[]>(`loanRequests?select=id,status,created_at,start_date,end_date,return_time,returned_at,user_id,equipment_id&created_at=gte.${fromDate}&created_at=lte.${toDate}`)
-    })
-
-    // 2. Reservations query (core)
-    const reservationsQuery = useQuery({
-        queryKey: ['report-reservations', fromDate, toDate],
-        staleTime: 60000,
-        queryFn: () => fetchSupabase<any[]>(`reservations?select=id,status,created_at,user_id,equipment_id&created_at=gte.${fromDate}&created_at=lte.${toDate}`)
-    })
-
-    // 3. Equipment query without unused 'images' column (core, 5 min cache)
-    const equipmentQuery = useQuery({
-        queryKey: ['report-equipment'],
-        staleTime: 5 * 60 * 1000,
-        queryFn: () => fetchSupabase<any[]>(`equipment?select=id,name,equipment_number,status,equipment_type_id,brand,model`)
-    })
-
-    // 4. Overdue query (all approved with borrower profile, core)
-    const overdueQuery = useQuery({
-        queryKey: ['report-overdue-raw'],
-        staleTime: 60000,
-        queryFn: () => fetchSupabase<any[]>(`loanRequests?select=id,created_at,start_date,end_date,return_time,user_id,equipment_id,profiles!fk_loanrequests_profiles(first_name,last_name,email,avatar_url,department:departments(name)),equipment:equipment_id(name,equipment_number)&status=eq.approved`)
-    })
-
-    // 5. Profiles query (core, 5 min cache)
-    const profilesQuery = useQuery({
-        queryKey: ['report-profiles'],
-        staleTime: 5 * 60 * 1000,
-        queryFn: () => fetchSupabase<any[]>(`profiles?status=eq.approved&select=id,email,first_name,last_name,avatar_url,department:departments(name),role,status`)
-    })
-
-    // 6. Equipment types query (core, 10 min cache)
-    const equipmentTypesQuery = useQuery({
-        queryKey: ['report-equipment-types'],
-        staleTime: 10 * 60 * 1000,
-        queryFn: () => fetchSupabase<any[]>(`equipment_types?select=id,name,icon&order=name.asc`)
-    })
-
-    // 7. Staff activity log query (tab-specific: only enabled when on 'activity' tab)
-    const staffActivityQuery = useQuery({
-        queryKey: ['report-staff-activity', fromDate, toDate],
-        staleTime: 60000,
-        enabled: activeTab === 'activity',
-        queryFn: () => fetchSupabase<any[]>(`staff_activity_log?select=id,staff_id,staff_role,action_type,target_type,target_id,created_at,details&created_at=gte.${fromDate}&created_at=lte.${toDate}&order=created_at.desc`)
-    })
-
-    // 8. Special loans query (tab-specific: only enabled when on 'loans' tab)
-    const specialLoansQuery = useQuery({
-        queryKey: ['report-special-loans', fromDate, toDate],
-        staleTime: 60000,
-        enabled: activeTab === 'loans',
-        queryFn: () => fetchSupabase<any[]>(`special_loan_requests?select=id,borrower_id,borrower_name,external_borrower_org,equipment_type_name,quantity,equipment_numbers,loan_date,return_date,purpose,status,returned_at,created_at&created_at=gte.${fromDate}&created_at=lte.${toDate}&order=created_at.desc`)
-    })
-
-    // Decoupled loading: core queries determine primary loading state
-    const isCoreLoading = loansQuery.isLoading ||
-        reservationsQuery.isLoading ||
-        equipmentQuery.isLoading ||
-        overdueQuery.isLoading ||
-        profilesQuery.isLoading ||
-        equipmentTypesQuery.isLoading
-
-    const isLoading = isCoreLoading ||
-        (activeTab === 'activity' && staffActivityQuery.isLoading) ||
-        (activeTab === 'loans' && specialLoansQuery.isLoading)
-
-    const error = loansQuery.error ||
-        reservationsQuery.error ||
-        equipmentQuery.error ||
-        overdueQuery.error ||
-        profilesQuery.error ||
-        equipmentTypesQuery.error ||
-        (activeTab === 'activity' ? staffActivityQuery.error : null) ||
-        (activeTab === 'loans' ? specialLoansQuery.error : null)
-
-    const data = useMemo<ReportData | undefined>(() => {
-        // Return undefined only if core queries haven't resolved yet
-        if (
-            !loansQuery.data ||
-            !reservationsQuery.data ||
-            !equipmentQuery.data ||
-            !overdueQuery.data ||
-            !profilesQuery.data ||
-            !equipmentTypesQuery.data
-        ) {
-            return undefined
+    const queryClient = useQueryClient()
+    const [reportSession, setReportSession] = useState<ReportSession | null>(null)
+    useEffect(() => {
+        const auth = supabase.auth
+        const observer = observeReportSession(async () => {
+            const { data, error } = await auth.getSession()
+            return error ? null : data.session
+        }, setReportSession, queryKey => queryClient.removeQueries({ queryKey }))
+        const { data: { subscription } } = auth.onAuthStateChange(observer.update)
+        return () => {
+            subscription.unsubscribe()
+            observer.dispose()
         }
+    }, [queryClient])
 
-        const loans = loansQuery.data
-        const reservations = reservationsQuery.data
-        const equipment = equipmentQuery.data
-        const rawOverdueLoans = overdueQuery.data
-        const profiles = profilesQuery.data
-        const staffActivityLog = staffActivityQuery.data || []
-        const equipmentTypes = equipmentTypesQuery.data
-        const specialLoansRaw = specialLoansQuery.data || []
-        const monthlyLoans = loans
-        const monthlyReservations = reservations
+    const session = reportSession?.signal.aborted ? null : reportSession
+    const { from, to } = dateRange
+    const fromDate = from.toISOString()
+    const toDate = to.toISOString()
+    const isOverview = activeTab === 'overview'
+    const today = reportDateKey(new Date())
 
-        // Filter overdue loans accurately using return_time & date range constraints (due date or created_at within date range)
-        const now = new Date()
-        const overdueLoans = Array.isArray(rawOverdueLoans)
-            ? rawOverdueLoans.filter((loan: any) => {
-                const dueDate = getDueDate(loan.end_date, loan.return_time)
-                const loanCreatedAt = loan.created_at ? new Date(loan.created_at) : null
-                const inDateRange = (dueDate >= dateRange.from && dueDate <= dateRange.to) ||
-                    (loanCreatedAt !== null && loanCreatedAt >= dateRange.from && loanCreatedAt <= dateRange.to)
-                return now > dueDate && inDateRange
-            })
-            : []
+    const overview = useQuery({
+        queryKey: [...(session?.queryKey ?? ['admin-report', 0]), 'overview', fromDate, toDate, today],
+        queryFn: () => fetchOverview(session, fromDate, toDate),
+        staleTime: 60000,
+        enabled: isOverview && !!session
+    })
 
-        // Pre-build profile map for O(1) lookups
-        const profileMap = new Map<string, any>()
-        if (Array.isArray(profiles)) {
-            profiles.forEach(p => profileMap.set(p.id, p))
-        }
+    const queries = reportDetailQueries(session, fromDate, toDate)
+    const readDetails = !isOverview && !!session
+    const loans = useQuery({ ...queries.loans, enabled: readDetails })
+    const reservations = useQuery({ ...queries.reservations, enabled: readDetails })
+    const equipment = useQuery({ ...queries.equipment, enabled: readDetails })
+    const overdue = useQuery({ ...queries.overdue, enabled: readDetails })
+    const profiles = useQuery({ ...queries.profiles, enabled: readDetails })
+    const equipmentTypes = useQuery({ ...queries.equipmentTypes, enabled: readDetails })
+    const staffActivity = useQuery({ ...queries.staffActivity, enabled: !!session && activeTab === 'activity' })
+    const specialLoans = useQuery({ ...queries.specialLoans, enabled: !!session && activeTab === 'loans' })
 
-        // Process special loan stats
-        let specialLoans: SpecialLoanItem[] = Array.isArray(specialLoansRaw) ? [...specialLoansRaw] : []
-        if (specialLoans.length > 0 && profileMap.size > 0) {
-            specialLoans = specialLoans.map(loan => {
-                if (loan.borrower_id) {
-                    const profile = profileMap.get(loan.borrower_id)
-                    if (profile && profile.department) {
-                        loan.borrower_department = typeof profile.department === 'string'
+    const detailData = useMemo(() => {
+        if (!readDetails || !loans.data || !reservations.data || !equipment.data ||
+            !overdue.data || !profiles.data || !equipmentTypes.data) return undefined
+
+        return buildReportData({
+            loans: loans.data,
+            reservations: reservations.data,
+            equipment: equipment.data,
+            rawOverdueLoans: overdue.data,
+            profiles: profiles.data,
+            equipmentTypes: equipmentTypes.data,
+            staffActivityLog: staffActivity.data,
+            specialLoansRaw: specialLoans.data
+        }, from, to)
+    }, [
+        from, to, readDetails, loans.data, reservations.data, equipment.data, overdue.data,
+        profiles.data, equipmentTypes.data, staffActivity.data, specialLoans.data
+    ])
+
+    const activeQueries = [loans, reservations, equipment, overdue, profiles, equipmentTypes]
+    if (activeTab === 'activity') activeQueries.push(staffActivity)
+    if (activeTab === 'loans') activeQueries.push(specialLoans)
+
+    return {
+        overviewData: session ? overview.data : undefined,
+        data: detailData,
+        isLoading: !session || (isOverview ? overview.isLoading : activeQueries.some(query => query.isLoading)),
+        error: isOverview ? overview.error : activeQueries.find(query => query.error)?.error,
+        printSignal: session?.signal,
+        loadForPrint: session ? async () => {
+            await session.readToken()
+            const data = detailData ?? await loadPrintableReport(queryClient, dateRange, session)
+            await session.readToken()
+            return data
+        } : undefined
+    }
+}
+
+async function loadPrintableReport(queryClient: QueryClient, { from, to }: DateRange, session: ReportSession): Promise<ReportData> {
+    const queries = reportDetailQueries(session, from.toISOString(), to.toISOString())
+    const [loans, reservations, equipment, rawOverdueLoans, profiles, equipmentTypes] = await Promise.all([
+        queryClient.fetchQuery(queries.loans), queryClient.fetchQuery(queries.reservations),
+        queryClient.fetchQuery(queries.equipment), queryClient.fetchQuery(queries.overdue),
+        queryClient.fetchQuery(queries.profiles), queryClient.fetchQuery(queries.equipmentTypes)
+    ])
+    return buildReportData({ loans, reservations, equipment, rawOverdueLoans, profiles, equipmentTypes }, from, to)
+}
+
+interface ReportDetails {
+    loans: any[]
+    reservations: any[]
+    equipment: any[]
+    rawOverdueLoans: any[]
+    profiles: any[]
+    equipmentTypes: any[]
+    staffActivityLog?: any[]
+    specialLoansRaw?: SpecialLoanItem[]
+}
+
+function buildReportData({
+    loans, reservations, equipment, rawOverdueLoans, profiles, equipmentTypes,
+    staffActivityLog = [], specialLoansRaw = []
+}: ReportDetails, from: Date, to: Date): ReportData {
+    const now = new Date()
+    // Filter overdue loans accurately using return_time & date range constraints (due date or created_at within date range)
+    const overdueLoans = Array.isArray(rawOverdueLoans)
+        ? rawOverdueLoans.filter((loan: any) => {
+            const dueDate = getDueDate(loan.end_date, loan.return_time)
+            const loanCreatedAt = loan.created_at ? new Date(loan.created_at) : null
+            const inDateRange = (dueDate >= from && dueDate <= to) ||
+                (loanCreatedAt !== null && loanCreatedAt >= from && loanCreatedAt <= to)
+            return now > dueDate && inDateRange
+        })
+        : []
+
+    // Pre-build profile map for O(1) lookups
+    const profileMap = new Map<string, any>()
+    if (Array.isArray(profiles)) {
+        profiles.forEach(p => profileMap.set(p.id, p))
+    }
+
+    // Process special loan stats
+    let specialLoans: SpecialLoanItem[] = Array.isArray(specialLoansRaw) ? [...specialLoansRaw] : []
+    if (specialLoans.length > 0 && profileMap.size > 0) {
+        specialLoans = specialLoans.map(loan => {
+            if (loan.borrower_id) {
+                const profile = profileMap.get(loan.borrower_id)
+                if (profile && profile.department) {
+                    return {
+                        ...loan,
+                        borrower_department: typeof profile.department === 'string'
                             ? profile.department
                             : profile.department.name || ''
                     }
                 }
-                return loan
-            })
-        }
+            }
+            return loan
+        })
+    }
 
-        const specialLoanStats: SpecialLoanStats = {
-            total: specialLoans.length,
-            active: specialLoans.filter(l => l.status === 'active').length,
-            returned: specialLoans.filter(l => l.status === 'returned').length,
-            cancelled: specialLoans.filter(l => l.status === 'cancelled').length,
-            totalEquipment: specialLoans.reduce((sum, l) => sum + (l.quantity || 0), 0),
-            items: specialLoans
-        }
+    const specialLoanStats: SpecialLoanStats = {
+        total: specialLoans.length,
+        active: specialLoans.filter(l => l.status === 'active').length,
+        returned: specialLoans.filter(l => l.status === 'returned').length,
+        cancelled: specialLoans.filter(l => l.status === 'cancelled').length,
+        totalEquipment: specialLoans.reduce((sum, l) => sum + (l.quantity || 0), 0),
+        items: specialLoans
+    }
 
-        // Build borrowedEquipmentMap for immediate borrower lookup in EquipmentTab
-        const borrowedEquipmentMap: Record<string, BorrowedEquipmentInfo> = {}
-        if (Array.isArray(rawOverdueLoans)) {
-            rawOverdueLoans.forEach((loan: any) => {
-                if (loan.equipment_id && !borrowedEquipmentMap[loan.equipment_id]) {
-                    const profile = loan.profiles || profileMap.get(loan.user_id)
-                    const deptName = profile?.department
-                        ? (typeof profile.department === 'string' ? profile.department : profile.department.name || '')
-                        : ''
-                    borrowedEquipmentMap[loan.equipment_id] = {
-                        loanId: loan.id,
-                        borrowerId: loan.user_id,
-                        borrowerName: profile ? `${profile.first_name || ''} ${profile.last_name || ''}`.trim() : 'ไม่ทราบชื่อ',
-                        borrowerEmail: profile?.email,
-                        borrowerDepartment: deptName,
-                        borrowerAvatar: profile?.avatar_url,
-                        startDate: loan.start_date,
-                        endDate: loan.end_date,
-                        returnTime: loan.return_time
-                    }
+    // Build borrowedEquipmentMap for immediate borrower lookup in EquipmentTab
+    const borrowedEquipmentMap: Record<string, BorrowedEquipmentInfo> = {}
+    if (Array.isArray(rawOverdueLoans)) {
+        rawOverdueLoans.forEach((loan: any) => {
+            if (loan.equipment_id && !borrowedEquipmentMap[loan.equipment_id]) {
+                const profile = loan.profiles || profileMap.get(loan.user_id)
+                const deptName = profile?.department
+                    ? (typeof profile.department === 'string' ? profile.department : profile.department.name || '')
+                    : ''
+                borrowedEquipmentMap[loan.equipment_id] = {
+                    loanId: loan.id,
+                    borrowerId: loan.user_id,
+                    borrowerName: profile ? `${profile.first_name || ''} ${profile.last_name || ''}`.trim() : 'ไม่ทราบชื่อ',
+                    borrowerEmail: profile?.email,
+                    borrowerDepartment: deptName,
+                    borrowerAvatar: profile?.avatar_url,
+                    startDate: loan.start_date,
+                    endDate: loan.end_date,
+                    returnTime: loan.return_time
                 }
-            })
-        }
+            }
+        })
+    }
 
-        // Use processor functions (with optimized O(N) performance)
-        const loanStats = calculateLoanStats(loans, overdueLoans)
-        const reservationStats = calculateReservationStats(reservations)
-        const equipmentStats = calculateEquipmentStats(equipment)
-        const popularEquipment = calculatePopularEquipment(loans, reservations, equipment)
-        const equipmentUsageMap = calculateEquipmentUsageMap(loans, equipment)
-        const overdueItems = formatOverdueItems(overdueLoans)
-        const { userStats, departments, departmentStats } = calculateUserStats(profiles, loans, reservations, overdueLoans)
-        const staffActivity = processStaffActivityLog(staffActivityLog, profiles)
-        const monthlyStats = calculateMonthlyStats(monthlyLoans, monthlyReservations, equipment, profiles, equipmentTypes)
+    // Use processor functions (with optimized O(N) performance)
+    const loanStats = calculateLoanStats(loans, overdueLoans)
+    const reservationStats = calculateReservationStats(reservations)
+    const equipmentStats = calculateEquipmentStats(equipment)
+    const popularEquipment = calculatePopularEquipment(loans, reservations, equipment)
+    const equipmentUsageMap = calculateEquipmentUsageMap(loans, equipment)
+    const overdueItems = formatOverdueItems(overdueLoans)
+    const { userStats, departments, departmentStats } = calculateUserStats(profiles, loans, reservations, overdueLoans)
+    const staffActivity = processStaffActivityLog(staffActivityLog, profiles)
+    const monthlyStats = calculateMonthlyStats(loans, reservations, equipment, profiles, equipmentTypes)
 
-        // Count today's loans
-        const todayLoans = Array.isArray(loans)
-            ? loans.filter((l: any) => new Date(l.created_at) >= today).length
-            : 0
+    // Count today's loans
+    const todayStart = reportDateBoundary(reportDateKey(now)).getTime()
+    const todayLoans = Array.isArray(loans)
+        ? loans.filter((loan: any) => {
+            const createdAt = Date.parse(loan.created_at)
+            return createdAt >= todayStart && createdAt < todayStart + 86_400_000
+        }).length
+        : 0
 
-        // Build a set of equipment IDs that are currently borrowed (loan status = approved)
-        const borrowedEquipmentIds = new Set<string>(
-            Array.isArray(rawOverdueLoans)
-                ? rawOverdueLoans.filter((l: any) => l.equipment_id).map((l: any) => l.equipment_id)
-                : []
-        )
+    // Build a set of equipment IDs that are currently borrowed (loan status = approved)
+    const borrowedEquipmentIds = new Set<string>(
+        Array.isArray(rawOverdueLoans)
+            ? rawOverdueLoans.filter((l: any) => l.equipment_id).map((l: any) => l.equipment_id)
+            : []
+    )
 
-        return {
-            loanStats,
-            reservationStats,
-            equipmentStats,
-            popularEquipment,
-            overdueItems,
-            todayLoans,
-            userStats,
-            departments,
-            departmentStats,
-            staffActivity,
-            monthlyStats,
-            equipmentTypes: Array.isArray(equipmentTypes) ? equipmentTypes : [],
-            allEquipment: Array.isArray(equipment) ? equipment : [],
-            borrowedEquipmentIds,
-            borrowedEquipmentMap,
-            equipmentUsageMap,
-            specialLoanStats
-        }
-    }, [
-        loansQuery.data,
-        reservationsQuery.data,
-        equipmentQuery.data,
-        overdueQuery.data,
-        profilesQuery.data,
-        staffActivityQuery.data,
-        equipmentTypesQuery.data,
-        specialLoansQuery.data,
-        dateRange.to,
-        today
-    ])
-
-    return { data, isLoading, error }
+    return {
+        loanStats,
+        reservationStats,
+        equipmentStats,
+        popularEquipment,
+        overdueItems,
+        todayLoans,
+        userStats,
+        departments,
+        departmentStats,
+        staffActivity,
+        monthlyStats,
+        equipmentTypes: Array.isArray(equipmentTypes) ? equipmentTypes : [],
+        allEquipment: Array.isArray(equipment) ? equipment : [],
+        borrowedEquipmentIds,
+        borrowedEquipmentMap,
+        equipmentUsageMap,
+        specialLoanStats
+    }
 }

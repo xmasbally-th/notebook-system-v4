@@ -4,13 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase/client'
 import { useMemo } from 'react'
 
-type LoanLimitsByType = {
-    [key: string]: {
-        max_days: number
-        max_items: number
-        type_limits?: Record<string, number>
-    }
-}
+import { getPublicBookingLimits, usePublicBookingConfig } from './usePublicBookingConfig'
 
 type UserType = 'student' | 'lecturer' | 'staff'
 
@@ -37,38 +31,22 @@ interface LoanValidationResult {
 }
 
 
-export function useLoanValidation(userType: UserType = 'student'): LoanValidationResult {
-    // Fetch system config using direct fetch
-    const { data: systemConfig, isLoading: configLoading } = useQuery({
-        queryKey: ['system_config'],
-        staleTime: 5 * 60 * 1000, // 5 minutes - config rarely changes
-        queryFn: async () => {
-            const { data, error } = await (supabase as any)
-                .from('system_config')
-                .select('*')
-                .limit(1)
-                .single()
-            if (error) return null
-            return data || null
-        }
-    })
+export function useLoanValidation(userType: UserType, userId: string): LoanValidationResult {
+    const { data: systemConfig, isLoading: configLoading } = usePublicBookingConfig()
 
-    // Fetch current user's active loans count and details
     const { data: activeLoanData, isLoading: loansLoading } = useQuery({
-        queryKey: ['my-active-loans-count'],
-        staleTime: 60 * 1000, // 1 minute
+        queryKey: ['my-active-loans-count', userId],
+        staleTime: 60_000,
         queryFn: async () => {
-            const { data: { user } } = await supabase.auth.getUser()
-            if (!user) return { count: 0, loans: [] }
-
-            const { data, error } = await (supabase as any)
+            const { data, error } = await supabase
                 .from('loanRequests')
                 .select('id,equipment_id,equipment(equipment_type_id)')
-                .eq('user_id', user.id)
+                .eq('user_id', userId)
                 .in('status', ['pending', 'approved'])
+                .overrideTypes<{ id: string; equipment_id: string; equipment: { equipment_type_id: string | null } | null }[], { merge: false }>()
 
             if (error) return { count: 0, loans: [] }
-            return { count: data?.length || 0, loans: data || [] }
+            return { count: data?.length ?? 0, loans: data ?? [] }
         }
     })
 
@@ -76,13 +54,8 @@ export function useLoanValidation(userType: UserType = 'student'): LoanValidatio
     const config = useMemo(() => {
         if (!systemConfig) return null
 
-        const loanLimits = systemConfig.loan_limits_by_type as LoanLimitsByType | null
-        const limits = loanLimits?.[userType] || { max_days: 7, max_items: 1, type_limits: {} }
-
         return {
-            maxDays: limits.max_days,
-            maxItems: limits.max_items,
-            typeLimits: limits.type_limits || {},
+            ...getPublicBookingLimits(systemConfig, userType),
             openingTime: systemConfig.opening_time || '08:30',
             closingTime: systemConfig.closing_time || '16:30',
             closedDates: (systemConfig.closed_dates as string[]) || [],
@@ -99,7 +72,7 @@ export function useLoanValidation(userType: UserType = 'student'): LoanValidatio
         const warnings: string[] = []
 
         if (!config) {
-            return { isValid: false, errors: ['กำลังโหลดการตั้งค่าระบบ...'], warnings: [] }
+            return { isValid: false, errors: [configLoading ? 'กำลังโหลดการตั้งค่าระบบ...' : 'ไม่สามารถโหลดการตั้งค่าระบบได้ กรุณาลองใหม่'], warnings: [] }
         }
 
         // Check if loan system is active

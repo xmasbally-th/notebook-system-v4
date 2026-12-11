@@ -2,11 +2,12 @@
 
 import { useState } from 'react'
 import { FileDown, Loader2 } from 'lucide-react'
-import { formatThaiDate, formatThaiDateTime } from '@/lib/formatThaiDate'
+import { formatReportDate, formatReportDateTime } from '@/lib/report-calendar'
 import type { ReportData } from '@/hooks/useReportData'
 
 interface ReportPDFExportProps {
-    data: ReportData | undefined
+    loadData?: () => Promise<ReportData>
+    signal?: AbortSignal
     dateRange: { from: Date; to: Date }
     isLoading?: boolean
     activeTab?: string
@@ -18,8 +19,37 @@ interface ReportPDFExportProps {
 const REPORT_HEADER = 'รายงานสรุปผลการใช้งานระบบยืม-คืนพัสดุและครุภัณฑ์ออนไลน์'
 const ORGANIZATION = 'คณะวิทยาการจัดการ มหาวิทยาลัยราชภัฏลำปาง'
 
+export async function printReport(
+    loadData: () => Promise<ReportData>,
+    dateRange: ReportPDFExportProps['dateRange'],
+    activeTab: string,
+    signal?: AbortSignal
+) {
+    signal?.throwIfAborted()
+    const popup = window.open('', '_blank')
+    if (!popup) throw new Error('กรุณาอนุญาตให้เปิด popup เพื่อส่งออก PDF')
+
+    const closePopup = () => { if (!popup.closed) popup.close() }
+    signal?.addEventListener('abort', closePopup, { once: true })
+    try {
+        const data = await loadData()
+        signal?.throwIfAborted()
+        if (popup.closed) return
+        popup.document.write(generatePrintableHTML(data, dateRange, activeTab))
+        popup.document.close()
+        await popup.document.fonts.ready
+        if (!popup.closed) popup.print()
+    } catch {
+        closePopup()
+        throw new Error('โหลดข้อมูลสำหรับพิมพ์รายงานไม่สำเร็จ กรุณาลองใหม่')
+    } finally {
+        signal?.removeEventListener('abort', closePopup)
+    }
+}
+
 export default function ReportPDFExport({
-    data,
+    loadData,
+    signal,
     dateRange,
     isLoading,
     activeTab = 'overview',
@@ -27,49 +57,39 @@ export default function ReportPDFExport({
     buttonClassName
 }: ReportPDFExportProps) {
     const [isGenerating, setIsGenerating] = useState(false)
+    const [printError, setPrintError] = useState<string | null>(null)
 
-    const handleExportPDF = () => {
-        if (!data) return
+    const handleExportPDF = async () => {
+        if (!loadData) return
         setIsGenerating(true)
-
-        const printContent = generatePrintableHTML(data, dateRange, activeTab)
-        const printWindow = window.open('', '_blank')
-
-        if (printWindow) {
-            printWindow.document.write(printContent)
-            printWindow.document.close()
-
-            // Wait for fonts to load before printing
-            printWindow.onload = () => {
-                setTimeout(() => {
-                    printWindow.print()
-                    setIsGenerating(false)
-                }, 500)
-            }
-
-            // Fallback timeout
-            setTimeout(() => setIsGenerating(false), 5000)
-        } else {
+        setPrintError(null)
+        try {
+            await printReport(loadData, dateRange, activeTab, signal)
+        } catch (error) {
+            setPrintError(error instanceof Error ? error.message : 'พิมพ์รายงานไม่สำเร็จ')
+        } finally {
             setIsGenerating(false)
-            alert('กรุณาอนุญาตให้เปิด popup เพื่อส่งออก PDF (เลือก "Save as PDF" ในหน้าต่างพิมพ์)')
         }
     }
 
     const defaultButtonClass = "flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
 
     return (
-        <button
-            onClick={handleExportPDF}
-            disabled={isGenerating || isLoading || !data}
-            className={buttonClassName || defaultButtonClass}
-        >
-            {isGenerating ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-                <FileDown className="w-4 h-4" />
-            )}
-            {buttonText}
-        </button>
+        <>
+            <button
+                onClick={handleExportPDF}
+                disabled={isGenerating || isLoading || !loadData}
+                className={buttonClassName || defaultButtonClass}
+            >
+                {isGenerating ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                    <FileDown className="w-4 h-4" />
+                )}
+                {buttonText}
+            </button>
+            {printError && <p role="alert" className="text-sm text-red-700">{printError}</p>}
+        </>
     )
 }
 
@@ -89,8 +109,21 @@ function buildCategoryBreakdown(data: ReportData) {
     }).sort((a, b) => b.total - a.total)
 }
 
+const printTextEntities: Record<string, string> = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+}
+
+function escapePrintText(value: string | null | undefined): string {
+    return (value ?? '').replace(/[&<>"']/g, char => printTextEntities[char])
+}
+
+
 // Generate printable HTML with full report data
-function generatePrintableHTML(
+export function generatePrintableHTML(
     data: ReportData,
     dateRange: { from: Date; to: Date },
     activeTab: string = 'overview'
@@ -282,7 +315,7 @@ function generatePrintableHTML(
     <div class="header">
         <div class="title">${reportTitle}</div>
         <div class="subtitle">${ORGANIZATION}</div>
-        <div class="date-range">ช่วงเวลา: ${formatThaiDate(dateRange.from)} - ${formatThaiDate(dateRange.to)}</div>
+        <div class="date-range">ช่วงเวลา: ${formatReportDate(dateRange.from)} - ${formatReportDate(dateRange.to)}</div>
     </div>
     
     <!-- Overview Stats for Date Range -->
@@ -355,7 +388,7 @@ function generatePrintableHTML(
                     </tr>
                 ` : data.monthlyStats.map(stat => `
                     <tr>
-                        <td class="text-bold">${stat.month}</td>
+                        <td class="text-bold">${escapePrintText(stat.month)}</td>
                         <td class="text-center text-blue">${stat.loans.toLocaleString()}</td>
                         <td class="text-center text-purple">${stat.reservations.toLocaleString()}</td>
                         <td class="text-center text-green">${stat.returned.toLocaleString()}</td>
@@ -398,8 +431,8 @@ function generatePrintableHTML(
                 ${data.popularEquipment.slice(0, 5).map((item, index) => `
                     <tr>
                         <td class="text-center"><span class="rank-badge">${index + 1}</span></td>
-                        <td class="text-bold">${item.name}</td>
-                        <td class="text-gray">${item.equipment_number}</td>
+                        <td class="text-bold">${escapePrintText(item.name)}</td>
+                        <td class="text-gray">${escapePrintText(item.equipment_number)}</td>
                         <td class="text-center text-blue">${item.loan_count.toLocaleString()}</td>
                         <td class="text-center text-purple">${item.reservation_count.toLocaleString()}</td>
                         <td class="text-center text-bold">${item.total_usage.toLocaleString()}</td>
@@ -428,7 +461,7 @@ function generatePrintableHTML(
                 ${data.departmentStats.filter(d => d.total > 0).map((item, index) => `
                     <tr>
                         <td class="text-center"><span class="rank-badge">${index + 1}</span></td>
-                        <td class="text-bold">${item.department}</td>
+                        <td class="text-bold">${escapePrintText(item.department)}</td>
                         <td class="text-center text-blue">${item.loans.toLocaleString()}</td>
                         <td class="text-center text-purple">${item.reservations.toLocaleString()}</td>
                         <td class="text-center text-bold">${item.total.toLocaleString()}</td>
@@ -464,10 +497,10 @@ function generatePrintableHTML(
             <tbody>
                 ${data.overdueItems.slice(0, 15).map(item => `
                     <tr>
-                        <td class="text-bold">${item.user_name}</td>
-                        <td>${item.equipment_name}</td>
-                        <td class="text-gray">${item.equipment_number}</td>
-                        <td class="text-center">${formatThaiDate(new Date(item.end_date))}</td>
+                        <td class="text-bold">${escapePrintText(item.user_name)}</td>
+                        <td>${escapePrintText(item.equipment_name)}</td>
+                        <td class="text-gray">${escapePrintText(item.equipment_number)}</td>
+                        <td class="text-center">${formatReportDate(new Date(item.end_date))}</td>
                         <td class="text-center text-red text-bold">${item.days_overdue} วัน</td>
                     </tr>
                 `).join('')}
@@ -494,7 +527,7 @@ function generatePrintableHTML(
             <tbody>
                 ${categoryBreakdown.map(cat => `
                     <tr>
-                        <td>${cat.icon} ${cat.name}</td>
+                        <td>${escapePrintText(cat.icon)} ${escapePrintText(cat.name)}</td>
                         <td class="text-center text-bold">${cat.total}</td>
                         <td class="text-center text-green">${cat.ready}</td>
                         <td class="text-center text-blue">${cat.borrowed}</td>
@@ -508,7 +541,7 @@ function generatePrintableHTML(
     ` : ''}
     
     <div class="footer">
-        พิมพ์เมื่อ: ${formatThaiDateTime(new Date())} | ${ORGANIZATION}<br>
+        พิมพ์เมื่อ: ${formatReportDateTime(new Date())} | ${ORGANIZATION}<br>
         <span style="font-size: 8pt; color: #d1d5db;">* เลือก "Save as PDF" หรือ "บันทึกเป็น PDF" ในหน้าต่างพิมพ์ เพื่อบันทึกเป็นไฟล์ PDF</span>
     </div>
 </body>

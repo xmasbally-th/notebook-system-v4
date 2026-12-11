@@ -1,9 +1,13 @@
 import { Suspense } from 'react'
+import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import UserTable from './user-table'
 import AdminPageHeader from '@/components/admin/AdminPageHeader'
 import { Users, UserCheck, Clock, UserX } from 'lucide-react'
+
+const reviewPageSize = 25
+const reviewHref = (page = 1) => `/admin/users?view=borrower-types${page > 1 ? `&page=${page}` : ''}`
 
 // Skeleton for the stats cards while data loads
 function StatCardSkeleton() {
@@ -42,15 +46,24 @@ function TableSkeleton() {
     )
 }
 
-async function UsersContent() {
+async function UsersContent({ reviewPage }: { reviewPage: number | null }) {
     const supabase = await createClient()
+
+    const userQuery = supabase.from('profiles' as any)
+        .select('id, email, first_name, last_name, title, role, status, user_type, pending_user_type, legacy_user_type, user_type_request_id, rejected_user_type, phone_number, avatar_url, created_at, department_id, user_id, departments(name)',
+            reviewPage ? { count: 'exact' } : undefined)
+    const userList = reviewPage
+        ? userQuery
+            .not('user_type_request_id', 'is', null)
+            .not('pending_user_type', 'is', null)
+            .order('user_type_requested_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range((reviewPage - 1) * reviewPageSize, reviewPage * reviewPageSize - 1)
+        : userQuery.order('created_at', { ascending: false })
 
     // Fetch user list and active departments in parallel (Auth and Admin check is already handled by app/admin/layout.tsx)
     const [usersRes, deptsRes] = await Promise.all([
-        supabase
-            .from('profiles' as any)
-            .select('id, email, first_name, last_name, title, role, status, user_type, phone_number, avatar_url, created_at, department_id, user_id, departments(name)')
-            .order('created_at', { ascending: false }),
+        userList,
         supabase
             .from('departments' as any)
             .select('id, name, is_active')
@@ -59,11 +72,38 @@ async function UsersContent() {
     ])
 
     if (usersRes.error) {
+        if (reviewPage && reviewPage > 1 && usersRes.error.code === 'PGRST103') redirect(reviewHref())
         return <div className="p-8 text-red-500">Error loading users: {usersRes.error.message}</div>
     }
 
     const users = usersRes.data
     const departments = deptsRes.data || []
+
+    if (reviewPage) {
+        const total = usersRes.count ?? 0
+        const lastPage = Math.max(1, Math.ceil(total / reviewPageSize))
+        if (reviewPage > lastPage) redirect(reviewHref(lastPage))
+        return (
+            <>
+                <UserTable users={users || []} departments={departments} typeReviewQueue />
+                <nav aria-label="หน้าคำขอประเภทผู้ยืม" className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-gray-700">
+                    <p>หน้า {reviewPage} จาก {lastPage} · รอตรวจ {total} คำขอ</p>
+                    <div className="flex gap-2">
+                        {reviewPage > 1 && (
+                            <Link href={reviewHref(reviewPage - 1)} className="rounded-lg border border-gray-300 px-3 py-2 hover:bg-gray-50">
+                                ก่อนหน้า
+                            </Link>
+                        )}
+                        {reviewPage < lastPage && (
+                            <Link href={reviewHref(reviewPage + 1)} className="rounded-lg border border-gray-300 px-3 py-2 hover:bg-gray-50">
+                                ถัดไป
+                            </Link>
+                        )}
+                    </div>
+                </nav>
+            </>
+        )
+    }
 
     // Calculate stats
     const pendingCount = users?.filter((u: any) => u.status === 'pending').length || 0
@@ -140,12 +180,29 @@ function PageSkeleton() {
     )
 }
 
-export default function AdminUsersPage() {
+export default async function AdminUsersPage({
+    searchParams,
+}: { searchParams: Promise<{ view?: string; page?: string }> }) {
+    const { view, page } = await searchParams
+    const parsedPage = Number(page)
+    const requestedPage = Number.isSafeInteger(parsedPage) && parsedPage > 0
+        && Number.isSafeInteger(parsedPage * reviewPageSize) ? parsedPage : 1
+    const reviewPage = view === 'borrower-types' ? requestedPage : null
     return (
         <>
             <AdminPageHeader title="จัดการผู้ใช้" subtitle="อนุมัติผู้ใช้ใหม่และจัดการสิทธิ์การเข้าถึง" />
+            <nav aria-label="มุมมองจัดการผู้ใช้" className="mb-5 flex flex-wrap gap-2">
+                <Link href="/admin/users" aria-current={reviewPage ? undefined : 'page'}
+                    className={`rounded-xl border px-3 py-2 text-sm font-medium ${reviewPage ? 'border-gray-200 text-gray-700' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
+                    บัญชีผู้ใช้
+                </Link>
+                <Link href={reviewHref()} aria-current={reviewPage ? 'page' : undefined}
+                    className={`rounded-xl border px-3 py-2 text-sm font-medium ${reviewPage ? 'border-blue-200 bg-blue-50 text-blue-800' : 'border-gray-200 text-gray-700'}`}>
+                    คำขอประเภทผู้ยืม
+                </Link>
+            </nav>
             <Suspense fallback={<PageSkeleton />}>
-                <UsersContent />
+                <UsersContent reviewPage={reviewPage} />
             </Suspense>
         </>
     )

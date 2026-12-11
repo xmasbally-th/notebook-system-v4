@@ -28,7 +28,7 @@ export type NotificationEventKey =
     | 'special_loan_completed'
     | 'special_loan_cancelled'
 
-interface EventConfig {
+export interface EventConfig {
     discord?: boolean
     welpru?: boolean
     welpru_title?: string
@@ -79,7 +79,7 @@ interface NotifyAndLogParams {
 /**
  * Replaces {variable} placeholders in a template string.
  */
-function applyTemplate(template: string, vars?: Record<string, string>): string {
+export function applyTemplate(template: string, vars?: Record<string, string>): string {
     if (!vars) return template
     return template.replace(/\{(\w+)\}/g, (_, key) => vars[key] ?? `{${key}}`)
 }
@@ -109,7 +109,7 @@ async function getNotificationSettings(): Promise<Partial<NotificationSettings>>
 }
 
 /** Default user-facing WeLPRU messages per event (sent to the borrower/reserver) */
-const USER_EVENT_DEFAULTS: Partial<Record<NotificationEventKey, { title: string; body: string }>> = {
+export const USER_EVENT_DEFAULTS: Partial<Record<NotificationEventKey, { title: string; body: string }>> = {
     new_reservation_request:{ title: '📅 ส่งคำขอจองเรียบร้อยแล้ว', body: 'บันทึกคำขอจอง {equipment} ของคุณแล้ว (รอการอนุมัติ)' },
     new_loan_request:       { title: '📦 ส่งคำขอยืมเรียบร้อยแล้ว', body: 'บันทึกคำขอยืม {equipment} ของคุณแล้ว (รอการอนุมัติ)' },
     loan_approved:          { title: '✅ คำขอยืมได้รับอนุมัติ',    body: 'คำขอยืม {equipment} ของคุณได้รับอนุมัติแล้ว' },

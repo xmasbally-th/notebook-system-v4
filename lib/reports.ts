@@ -3,7 +3,8 @@
  * ฟังก์ชันสำหรับสร้างและ export รายงาน
  */
 
-import { formatThaiDate, formatThaiDateTime } from './formatThaiDate'
+import { formatReportDate, recentReportRange, reportDateBoundary, reportDateKey } from './report-calendar'
+import { writeCsvRows } from './data/csv'
 
 export interface CSVExportOptions {
     filename: string
@@ -18,20 +19,7 @@ export function exportToCSV({ filename, headers, rows }: CSVExportOptions): void
     // Add BOM for UTF-8 support in Excel
     const BOM = '\uFEFF'
 
-    // Create CSV content
-    const csvContent = [
-        headers.join(','),
-        ...rows.map(row =>
-            row.map(cell => {
-                // Escape quotes and wrap in quotes if contains comma or newline
-                const cellStr = String(cell)
-                if (cellStr.includes(',') || cellStr.includes('\n') || cellStr.includes('"')) {
-                    return `"${cellStr.replace(/"/g, '""')}"`
-                }
-                return cellStr
-            }).join(',')
-        )
-    ].join('\n')
+    const csvContent = writeCsvRows([headers, ...rows.map(row => row.map(String))])
 
     // Create blob and download
     const blob = new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' })
@@ -39,7 +27,7 @@ export function exportToCSV({ filename, headers, rows }: CSVExportOptions): void
     const url = URL.createObjectURL(blob)
 
     link.setAttribute('href', url)
-    link.setAttribute('download', `${filename}_${formatThaiDate(new Date()).replace(/\//g, '-')}.csv`)
+    link.setAttribute('download', `${filename}_${formatReportDate(new Date()).replace(/\//g, '-')}.csv`)
     link.style.visibility = 'hidden'
 
     document.body.appendChild(link)
@@ -60,8 +48,8 @@ export function exportLoanReportCSV(loans: any[]): void {
             loan.user_name || '-',
             loan.equipment_name || '-',
             loan.equipment_number || '-',
-            loan.start_date ? formatThaiDate(loan.start_date) : '-',
-            loan.end_date ? formatThaiDate(loan.end_date) : '-',
+            loan.start_date ? formatReportDate(loan.start_date) : '-',
+            loan.end_date ? formatReportDate(loan.end_date) : '-',
             getStatusLabel(loan.status)
         ])
     })
@@ -80,7 +68,7 @@ export function exportOverdueReportCSV(overdueItems: any[]): void {
             item.user_email,
             item.equipment_name,
             item.equipment_number,
-            formatThaiDate(item.end_date),
+            formatReportDate(item.end_date),
             item.days_overdue
         ])
     })
@@ -150,23 +138,13 @@ export function calculatePercentage(value: number, total: number): string {
 /**
  * Get date range presets
  */
-export function getDateRangePresets(): { label: string; from: Date; to: Date }[] {
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
-
-    const endOfToday = new Date()
-    endOfToday.setHours(23, 59, 59, 999)
-
-    const last7Days = new Date(today)
-    last7Days.setDate(last7Days.getDate() - 6)
-
-    const last30Days = new Date(today)
-    last30Days.setDate(last30Days.getDate() - 29)
-
-    const thisMonthStart = new Date(today.getFullYear(), today.getMonth(), 1)
-
-    const lastMonthStart = new Date(today.getFullYear(), today.getMonth() - 1, 1)
-    const lastMonthEnd = new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59, 999)
+export function getDateRangePresets(now = new Date()): { label: string; from: Date; to: Date }[] {
+    const { from: today, to: endOfToday } = recentReportRange(1, now)
+    const last7Days = recentReportRange(7, now).from
+    const last30Days = recentReportRange(30, now).from
+    const thisMonthStart = reportDateBoundary(reportDateKey(now).slice(0, 7) + '-01')
+    const lastMonthEnd = new Date(thisMonthStart.getTime() - 1)
+    const lastMonthStart = reportDateBoundary(reportDateKey(lastMonthEnd).slice(0, 7) + '-01')
 
     return [
         { label: 'วันนี้', from: today, to: endOfToday },

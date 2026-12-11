@@ -267,8 +267,9 @@ export default function LoanRequestsSection({ initialData }: Props) {
             if (result.error) {
                 toast.error(result.error)
             } else {
+                const updatedIds = new Set(result.updatedIds)
                 toast.success(`${action === 'approved' ? 'อนุมัติ' : 'ปฏิเสธ'} ${result.count} รายการสำเร็จ`)
-                setItems(prev => prev.map(item => selectedIds.includes(item.id) ? { ...item, status: action } : item))
+                setItems(prev => prev.map(item => updatedIds.has(item.id) ? { ...item, status: action } : item))
                 setSelectedIds([])
                 router.refresh()
             }

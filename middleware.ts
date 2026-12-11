@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { getAuthReturnPath, withAuthReturn } from './lib/auth-return'
 
 // Explicitly read env vars at module level for Node.js runtime
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -16,7 +17,15 @@ const EQUIPMENT_ROUTES = ['/equipment']
 // Default export function - required by Next.js 16 proxy
 export async function middleware(request: NextRequest) {
     const { pathname } = request.nextUrl
+    // These scheduler routes check their own bearer tokens and do not use browser sessions.
+    if (pathname === '/api/internal/notification-outbox' || pathname === '/api/cron/daily-tasks') return NextResponse.next()
     let response = NextResponse.next({ request })
+    const withAuthCookies = (result: NextResponse) => {
+        response.cookies.getAll().forEach(cookie => result.cookies.set(cookie))
+        return result
+    }
+    const redirect = (destination: string | URL) =>
+        withAuthCookies(NextResponse.redirect(new URL(destination, request.nextUrl.origin)))
 
     // If env vars are not available, pass through without auth
     if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
@@ -58,6 +67,9 @@ export async function middleware(request: NextRequest) {
     const isAdminRoute = ADMIN_ROUTES.some(route => pathname.startsWith(route))
     const isStaffRoute = STAFF_ROUTES.some(route => pathname.startsWith(route))
     const isEquipmentRoute = EQUIPMENT_ROUTES.some(route => pathname.startsWith(route))
+    const isEquipmentQr = /^\/eq\/[^/]+$/.test(pathname)
+    const qrReturn = isEquipmentQr ? pathname + request.nextUrl.search : null
+    const returnPath = getAuthReturnPath(request.nextUrl.searchParams.get('redirect'))
 
     // Equipment routes are public - no auth needed
     if (isEquipmentRoute) {
@@ -66,30 +78,32 @@ export async function middleware(request: NextRequest) {
 
     // If no user and trying to access protected route, redirect to login
     if (!user && !isPublicRoute && !isPendingRoute) {
+        if (qrReturn) return redirect(withAuthReturn('/login', qrReturn))
         const url = request.nextUrl.clone()
         url.pathname = '/login'
-        if (/^\/eq\/[^/]+$/.test(pathname)) {
-            url.search = ''
-            url.searchParams.set('redirect', pathname)
-        }
-        return NextResponse.redirect(url)
+        return redirect(url)
     }
 
     // If user exists, check profile and status
     if (user) {
         // Redirect logged-in users away from login page
         if (pathname === '/login') {
-            const url = request.nextUrl.clone()
-            url.pathname = '/'
-            return NextResponse.redirect(url)
+            return redirect(returnPath || getAuthReturnPath(request.nextUrl.searchParams.get('next')) || '/')
         }
 
         // Get user profile for status/role checking (minimal select)
-        const { data: profile } = await supabase
+        const { data: profile, error: profileError } = await supabase
             .from('profiles')
             .select('status, role')
             .eq('id', user.id)
-            .single()
+            .maybeSingle()
+
+        if (isEquipmentQr && (profileError || !profile)) {
+            return withAuthCookies(new NextResponse('ตรวจสอบบัญชีไม่ได้ กรุณาเปิดลิงก์ QR อีกครั้ง', {
+                status: 503,
+                headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+            }))
+        }
 
         if (profile) {
             const isPending = profile.status === 'pending'
@@ -98,32 +112,32 @@ export async function middleware(request: NextRequest) {
             const isAdminUser = profile.role === 'admin'
             const isStaffUser = profile.role === 'staff'
 
+            if (isEquipmentQr && !isApproved) return redirect(withAuthReturn('/pending-approval', qrReturn))
+
             // If pending/rejected, redirect to pending-approval
             if ((isPending || isRejected) && !isPendingRoute && !isProfileSetupRoute) {
                 const url = request.nextUrl.clone()
                 url.pathname = '/pending-approval'
-                return NextResponse.redirect(url)
+                return redirect(url)
             }
 
             // If approved and trying to access pending-approval, redirect to home
             if (isApproved && isPendingRoute) {
-                const url = request.nextUrl.clone()
-                url.pathname = '/'
-                return NextResponse.redirect(url)
+                return redirect(returnPath || '/')
             }
 
             // Admin route access control
             if (isAdminRoute && !isAdminUser) {
                 const url = request.nextUrl.clone()
                 url.pathname = isStaffUser ? '/staff' : '/'
-                return NextResponse.redirect(url)
+                return redirect(url)
             }
 
             // Staff route access control - staff and admin can access
             if (isStaffRoute && !isStaffUser && !isAdminUser) {
                 const url = request.nextUrl.clone()
                 url.pathname = '/'
-                return NextResponse.redirect(url)
+                return redirect(url)
             }
 
             // Redirect based on role when accessing home page
@@ -131,11 +145,11 @@ export async function middleware(request: NextRequest) {
                 if (isAdminUser) {
                     const url = request.nextUrl.clone()
                     url.pathname = '/admin'
-                    return NextResponse.redirect(url)
+                    return redirect(url)
                 } else if (isStaffUser) {
                     const url = request.nextUrl.clone()
                     url.pathname = '/staff'
-                    return NextResponse.redirect(url)
+                    return redirect(url)
                 }
             }
         }

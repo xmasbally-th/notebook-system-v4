@@ -23,7 +23,9 @@ import {
     AlertTriangle,
     Trash2
 } from 'lucide-react'
-import { updateUserStatus, updateUserRole, updateMultipleUserStatus, updateUserProfile, deleteUser } from './actions'
+import { updateUserStatus, updateUserRole, updateMultipleUserStatus, updateUserProfile, closeUserAccount, reviewBorrowerTypeRequest } from './actions'
+import type { AccountStatus, AccountStatusSnapshot } from '@/lib/schemas/profileSchema'
+import { BORROWER_TYPE_LABELS as userTypeLabels, type BorrowerType } from '@/lib/borrower-type'
 import { useRouter } from 'next/navigation'
 import { useToast } from '@/components/ui/toast'
 import Pagination from '@/components/ui/Pagination'
@@ -36,8 +38,12 @@ type User = {
     last_name: string | null
     title: string | null
     role: string
-    status: string
-    user_type: string | null
+    status: AccountStatus
+    user_type: BorrowerType | null
+    pending_user_type: BorrowerType | null
+    legacy_user_type: BorrowerType | null
+    user_type_request_id: string | null
+    rejected_user_type?: BorrowerType | null
     phone_number: string | null
     avatar_url: string | null
     created_at: string
@@ -58,13 +64,38 @@ const statusConfig: Record<string, { label: string; color: string; icon: React.R
     rejected: { label: 'ถูกปฏิเสธ', color: 'bg-red-100 text-red-800 border-red-200', icon: <XCircle className="w-3.5 h-3.5" /> },
 }
 
-const userTypeLabels: Record<string, string> = {
-    student: 'นักศึกษา',
-    lecturer: 'อาจารย์',
-    staff: 'บุคลากร'
+function accountSnapshot(user: User): AccountStatusSnapshot {
+    return {
+        userId: user.id,
+        expectedStatus: user.status,
+        requestId: user.user_type_request_id,
+        isTypeApproved: Boolean(user.user_type),
+    }
 }
 
-export default function UserTable({ users, departments, isStaffMode = false }: { users: User[], departments: Department[], isStaffMode?: boolean }) {
+function BorrowerTypeDetails({ user }: { user: User }) {
+    return (
+        <>
+            {user.user_type ? (
+                <span>ประเภทผู้ยืมที่อนุมัติแล้ว {userTypeLabels[user.user_type]}</span>
+            ) : user.legacy_user_type ? (
+                <span>ประเภทเดิม {userTypeLabels[user.legacy_user_type]} ยังไม่ผ่านการอนุมัติ</span>
+            ) : (
+                <span>ยังไม่มีประเภทผู้ยืมที่อนุมัติ</span>
+            )}
+            {user.pending_user_type && (
+                <span className="block font-medium text-amber-700">ขออนุมัติเป็น{userTypeLabels[user.pending_user_type]}</span>
+            )}
+            {!user.pending_user_type && user.rejected_user_type && (
+                <span className="block text-red-700">ปฏิเสธคำขอประเภท{userTypeLabels[user.rejected_user_type]}</span>
+            )}
+        </>
+    )
+}
+
+export default function UserTable({
+    users, departments, isStaffMode = false, typeReviewQueue = false,
+}: { users: User[]; departments: Department[]; isStaffMode?: boolean; typeReviewQueue?: boolean }) {
     const router = useRouter()
     const toast = useToast()
     const [loading, setLoading] = useState<string | null>(null)
@@ -85,7 +116,6 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
         first_name: '',
         last_name: '',
         phone_number: '',
-        user_type: '',
         department_id: '' as string | null,
         user_id: '' as string | null
     })
@@ -156,9 +186,10 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
 
     // Calculate paginated users
     const paginatedUsers = useMemo(() => {
+        if (typeReviewQueue) return filteredUsers
         const startIndex = (currentPage - 1) * pageSize
         return filteredUsers.slice(startIndex, startIndex + pageSize)
-    }, [filteredUsers, currentPage, pageSize])
+    }, [filteredUsers, currentPage, pageSize, typeReviewQueue])
 
     // Reset to page 1 when filters change
     useEffect(() => {
@@ -174,7 +205,10 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
     // Count duplicates in filtered results
     const duplicatesInFiltered = filteredUsers.filter(u => duplicateInfo.duplicateUserIds.has(u.id)).length
 
-    const handleStatusUpdate = async (userId: string, status: 'approved' | 'rejected' | 'pending') => {
+    const canApproveAccount = (user: User) => Boolean(user.user_type ||
+        (!isStaffMode && user.user_type_request_id && user.pending_user_type))
+
+    const handleStatusUpdate = async (user: User, status: AccountStatus) => {
         const statusLabels: Record<string, string> = {
             approved: 'อนุมัติ',
             rejected: 'ปฏิเสธ',
@@ -187,14 +221,18 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
             if (reason === null) return // User cancelled
             rejectReason = reason.trim()
         } else {
-            if (!confirm(`ต้องการ${statusLabels[status]}ผู้ใช้นี้หรือไม่?`)) return
+            const approvalType = status === 'approved' && !user.user_type && user.pending_user_type
+                ? ` และอนุมัติประเภทผู้ยืมเป็น${userTypeLabels[user.pending_user_type]}`
+                : ''
+            if (!confirm(`ต้องการ${statusLabels[status]}บัญชีผู้ใช้นี้${approvalType}หรือไม่?`)) return
         }
 
-        setLoading(userId)
+        setLoading(user.id)
         try {
-            const result = await updateUserStatus(userId, status, rejectReason || undefined)
+            const result = await updateUserStatus(accountSnapshot(user), status, rejectReason || undefined)
             if (result?.error) {
                 toast.error(`เกิดข้อผิดพลาด: ${result.error}`)
+                router.refresh()
                 return
             }
             router.refresh()
@@ -206,6 +244,49 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
         }
     }
 
+    const handleTypeReview = async (user: User, decision: 'approve' | 'reject') => {
+        if (!user.user_type_request_id || !user.pending_user_type) return
+        const label = userTypeLabels[user.pending_user_type]
+        let reason: string | undefined
+        if (decision === 'reject') {
+            const input = prompt(`ระบุเหตุผลที่ปฏิเสธคำขอประเภท${label} (ไม่บังคับ)`)
+            if (input === null) return
+            reason = input.trim()
+        } else if (!confirm(`ยืนยันอนุมัติประเภทผู้ยืมเป็น${label}หรือไม่?`)) {
+            return
+        }
+
+        setLoading(user.id)
+        try {
+            const result = await reviewBorrowerTypeRequest(user.id, user.user_type_request_id, decision, reason)
+            if (result.error) {
+                toast.error(result.error)
+            } else {
+                toast.success(decision === 'approve' ? 'อนุมัติประเภทผู้ยืมแล้ว' : 'ปฏิเสธคำขอประเภทผู้ยืมแล้ว')
+            }
+            router.refresh()
+        } catch {
+            toast.error('ไม่สามารถบันทึกผลการพิจารณาประเภทผู้ยืมได้')
+        } finally {
+            setLoading(null)
+        }
+    }
+
+    const typeReviewActions = (user: User) => !isStaffMode && user.pending_user_type && user.user_type_request_id && (
+        <div className="flex flex-wrap gap-1.5 pt-1">
+            {user.status === 'approved' && (
+                <button type="button" disabled={loading === user.id} onClick={() => handleTypeReview(user, 'approve')}
+                    className="rounded-lg bg-green-50 px-2 py-1.5 text-xs font-medium text-green-800 hover:bg-green-100">
+                    อนุมัติประเภท
+                </button>
+            )}
+            <button type="button" disabled={loading === user.id} onClick={() => handleTypeReview(user, 'reject')}
+                className="rounded-lg bg-red-50 px-2 py-1.5 text-xs font-medium text-red-800 hover:bg-red-100">
+                ปฏิเสธประเภท
+            </button>
+        </div>
+    )
+
     const handleRoleUpdate = async (userId: string, role: 'admin' | 'staff' | 'user') => {
         const roleLabels = {
             admin: 'ผู้ดูแลระบบ',
@@ -216,7 +297,11 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
 
         setLoading(userId)
         try {
-            await updateUserRole(userId, role)
+            const result = await updateUserRole(userId, role)
+            if (result.error) {
+                toast.error(result.error)
+                return
+            }
             router.refresh()
             toast.success(`เปลี่ยนสิทธิ์เป็น ${roleLabels[role]} เรียบร้อยแล้ว`)
         } catch (error: any) {
@@ -228,29 +313,42 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
 
     // Bulk actions
     const handleBulkStatusUpdate = async (status: 'approved' | 'rejected') => {
-        const selectedIds = Array.from(selectedUsers).filter(id =>
-            pendingUsers.some(u => u.id === id)
-        )
+        const selected = pendingUsers.filter(user => selectedUsers.has(user.id))
 
-        if (selectedIds.length === 0) {
+        if (selected.length === 0) {
             toast.warning('กรุณาเลือกผู้ใช้ที่รออนุมัติ')
             return
         }
 
         const statusLabel = status === 'approved' ? 'อนุมัติ' : 'ปฏิเสธ'
-        if (!confirm(`ต้องการ${statusLabel} ${selectedIds.length} คนที่เลือกหรือไม่?`)) return
+        if (status === 'approved' && selected.some(user => !canApproveAccount(user))) {
+            toast.warning(isStaffMode ? 'มีบัญชีที่ต้องให้ผู้ดูแลระบบอนุมัติประเภทผู้ยืมก่อน'
+                : 'มีบัญชีที่ยังไม่ได้ส่งประเภทผู้ยืมเพื่อขออนุมัติ')
+            return
+        }
+        const typeSummary = status === 'approved' ? selected.flatMap(user =>
+            !user.user_type && user.pending_user_type
+                ? [`${user.first_name || ''} ${user.last_name || ''} · ${userTypeLabels[user.pending_user_type]}`]
+                : []
+        ) : []
+        const reviewText = typeSummary.length ? `\n\nประเภทผู้ยืมที่จะอนุมัติพร้อมบัญชี\n${typeSummary.join('\n')}` : ''
+        if (!confirm(`ต้องการ${statusLabel} ${selected.length} บัญชีที่เลือกหรือไม่?${reviewText}`)) return
 
         setBulkLoading(true)
         try {
-            const result = await updateMultipleUserStatus(selectedIds, status)
+            const result = await updateMultipleUserStatus(selected.map(accountSnapshot), status)
             if (result?.error) {
                 toast.error(`เกิดข้อผิดพลาด: ${result.error}`)
                 return
             }
-            setSelectedUsers(new Set())
             router.refresh()
-            const statusLabel = status === 'approved' ? 'อนุมัติ' : 'ปฏิเสธ'
-            toast.success(`${statusLabel} ${selectedIds.length} คนเรียบร้อยแล้ว`)
+            setSelectedUsers(new Set(result.failures?.map(item => item.userId) || []))
+            if (result.failures?.length) {
+                const reasons = Array.from(new Set(result.failures.map(item => item.error))).join(' · ')
+                toast.warning(`${statusLabel}สำเร็จ ${result.count} บัญชี ดำเนินการไม่ได้ ${result.failures.length} บัญชี · ${reasons}`)
+            } else {
+                toast.success(`${statusLabel} ${result.count} บัญชีเรียบร้อยแล้ว`)
+            }
         } catch (error: any) {
             toast.error(`เกิดข้อผิดพลาด: ${error.message}`)
         } finally {
@@ -291,7 +389,6 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
             first_name: user.first_name || '',
             last_name: user.last_name || '',
             phone_number: user.phone_number || '',
-            user_type: user.user_type || '',
             department_id: user.department_id || null,
             user_id: user.user_id || null
         })
@@ -308,15 +405,18 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
 
         setEditLoading(true)
         try {
-            await updateUserProfile(editingUser.id, {
+            const result = await updateUserProfile(editingUser.id, {
                 title: editForm.title || undefined,
                 first_name: editForm.first_name || undefined,
                 last_name: editForm.last_name || undefined,
                 phone_number: editForm.phone_number || undefined,
-                user_type: editForm.user_type || undefined,
                 department_id: editForm.department_id || null,
                 user_id: editForm.user_id || undefined
             })
+            if (result.error) {
+                toast.error(result.error)
+                return
+            }
             router.refresh()
             toast.success('อัปเดตข้อมูลผู้ใช้เรียบร้อยแล้ว')
             closeEditModal()
@@ -327,20 +427,20 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
         }
     }
 
-    // Delete user handler
-    const handleDeleteUser = async (user: User) => {
+    // Close account while preserving its history
+    const handleCloseUser = async (user: User) => {
         const fullName = `${user.title || ''}${user.first_name} ${user.last_name || ''}`.trim()
-        if (!confirm(`⚠️ คุณแน่ใจหรือไม่ที่จะลบผู้ใช้ "${fullName}"?\n\nการดำเนินการนี้ไม่สามารถย้อนกลับได้`)) return
+        if (!confirm(`⚠️ คุณแน่ใจหรือไม่ที่จะปิดบัญชี "${fullName}"?\n\nผู้ใช้นี้จะทำรายการใหม่ไม่ได้ และระบบจะเก็บประวัติไว้`)) return
 
         setLoading(user.id)
         try {
-            const result = await deleteUser(user.id)
+            const result = await closeUserAccount(user.id)
             if (result.error) {
                 toast.error(`เกิดข้อผิดพลาด: ${result.error}`)
                 return
             }
             router.refresh()
-            toast.success(`ลบผู้ใช้ "${fullName}" เรียบร้อยแล้ว`)
+            toast.success(`ปิดบัญชี "${fullName}" เรียบร้อยแล้ว`)
         } catch (error: any) {
             toast.error(`เกิดข้อผิดพลาดที่ไม่คาดคิด: ${error.message}`)
         } finally {
@@ -359,7 +459,7 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                         <input
                             type="text"
-                            placeholder="ค้นหาผู้ใช้..."
+                            placeholder={typeReviewQueue ? 'ค้นหาคำขอในหน้านี้…' : 'ค้นหาผู้ใช้...'}
                             className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm"
                             value={search}
                             onChange={(e) => startTransition(() => setSearch(e.target.value))}
@@ -367,12 +467,12 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                     </div>
 
                     {/* Status Filter Tabs */}
-                    <div className="flex bg-gray-100 p-1 rounded-xl">
+                    <div className="flex flex-wrap bg-gray-100 p-1 rounded-xl">
                         {[
                             { value: 'all', label: 'ทั้งหมด' },
                             { value: 'pending', label: 'รออนุมัติ' },
                             { value: 'approved', label: 'อนุมัติแล้ว' },
-                            { value: 'rejected', label: 'ปฏิเสธ' }
+                            { value: 'rejected', label: 'ปฏิเสธ' },
                         ].map(tab => (
                             <button
                                 key={tab.value}
@@ -526,9 +626,10 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                                                         )}
                                                     </div>
                                                     <div className="text-gray-500 text-xs">
-                                                        {user.user_type ? userTypeLabels[user.user_type] : '-'}
+                                                        <BorrowerTypeDetails user={user} />
                                                         {user.user_id && <span className="ml-2 text-gray-400">รหัส: {user.user_id}</span>}
                                                     </div>
+                                                    {typeReviewActions(user)}
                                                 </div>
                                             </div>
                                         </td>
@@ -571,14 +672,15 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                                                     {user.status === 'pending' && (
                                                         <>
                                                             <button
-                                                                onClick={() => handleStatusUpdate(user.id, 'approved')}
-                                                                className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition-colors"
-                                                                title="อนุมัติ"
+                                                                onClick={() => handleStatusUpdate(user, 'approved')}
+                                                                disabled={!canApproveAccount(user)}
+                                                                className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition-colors disabled:opacity-40"
+                                                                title={canApproveAccount(user) ? 'อนุมัติบัญชี' : 'รออนุมัติประเภทผู้ยืม'}
                                                             >
                                                                 <Check className="w-4 h-4" />
                                                             </button>
                                                             <button
-                                                                onClick={() => handleStatusUpdate(user.id, 'rejected')}
+                                                                onClick={() => handleStatusUpdate(user, 'rejected')}
                                                                 className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                                                                 title="ปฏิเสธ"
                                                             >
@@ -591,14 +693,15 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                                                     {user.status === 'rejected' && (
                                                         <>
                                                             <button
-                                                                onClick={() => handleStatusUpdate(user.id, 'approved')}
-                                                                className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition-colors"
-                                                                title="อนุมัติ"
+                                                                onClick={() => handleStatusUpdate(user, 'approved')}
+                                                                disabled={!canApproveAccount(user)}
+                                                                className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition-colors disabled:opacity-40"
+                                                                title={canApproveAccount(user) ? 'อนุมัติบัญชี' : 'รออนุมัติประเภทผู้ยืม'}
                                                             >
                                                                 <Check className="w-4 h-4" />
                                                             </button>
                                                             <button
-                                                                onClick={() => handleStatusUpdate(user.id, 'pending')}
+                                                                onClick={() => handleStatusUpdate(user, 'pending')}
                                                                 className="p-2 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
                                                                 title="เปลี่ยนเป็นรออนุมัติ"
                                                             >
@@ -631,9 +734,9 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
 
                                                     {/* Delete button */}
                                                     <button
-                                                        onClick={() => handleDeleteUser(user)}
+                                                        onClick={() => handleCloseUser(user)}
                                                         className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                                                        title="ลบผู้ใช้"
+                                                        title="ปิดบัญชี"
                                                     >
                                                         <Trash2 className="w-4 h-4" />
                                                     </button>
@@ -720,6 +823,11 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                                             {user.email}
                                             {user.user_id && <span className="ml-2 text-gray-400">รหัส: {user.user_id}</span>}
                                         </div>
+                                        {user.pending_user_type && (
+                                            <div className="text-xs font-medium text-amber-700">
+                                                ขออนุมัติเป็น{userTypeLabels[user.pending_user_type]}
+                                            </div>
+                                        )}
                                     </div>
                                     <div className="flex items-center gap-2">
                                         <span className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium border ${status.color}`}>
@@ -739,9 +847,12 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                                                 <Phone className="w-4 h-4 text-gray-400" />
                                                 <span>{user.phone_number || '-'}</span>
                                             </div>
-                                            <div className="flex items-center gap-2 text-gray-600">
+                                            <div className="flex items-start gap-2 text-gray-600">
                                                 <User className="w-4 h-4 text-gray-400" />
-                                                <span>{user.user_type ? userTypeLabels[user.user_type] : '-'}</span>
+                                                <div>
+                                                    <BorrowerTypeDetails user={user} />
+                                                    {typeReviewActions(user)}
+                                                </div>
                                             </div>
                                             <div className="flex items-center gap-2 text-gray-600 col-span-2">
                                                 <Building2 className="w-4 h-4 text-gray-400" />
@@ -760,14 +871,15 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                                                 {isPending && (
                                                     <>
                                                         <button
-                                                            onClick={() => handleStatusUpdate(user.id, 'approved')}
-                                                            className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-green-600 text-white rounded-xl font-medium hover:bg-green-700 transition-colors"
+                                                            onClick={() => handleStatusUpdate(user, 'approved')}
+                                                            disabled={!canApproveAccount(user)}
+                                                            className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-green-600 text-white rounded-xl font-medium hover:bg-green-700 transition-colors disabled:opacity-40"
                                                         >
                                                             <Check className="w-4 h-4" />
                                                             อนุมัติ
                                                         </button>
                                                         <button
-                                                            onClick={() => handleStatusUpdate(user.id, 'rejected')}
+                                                            onClick={() => handleStatusUpdate(user, 'rejected')}
                                                             className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-red-600 text-white rounded-xl font-medium hover:bg-red-700 transition-colors"
                                                         >
                                                             <X className="w-4 h-4" />
@@ -780,14 +892,15 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                                                 {isRejected && (
                                                     <>
                                                         <button
-                                                            onClick={() => handleStatusUpdate(user.id, 'approved')}
-                                                            className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-green-600 text-white rounded-xl font-medium hover:bg-green-700 transition-colors"
+                                                            onClick={() => handleStatusUpdate(user, 'approved')}
+                                                            disabled={!canApproveAccount(user)}
+                                                            className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-green-600 text-white rounded-xl font-medium hover:bg-green-700 transition-colors disabled:opacity-40"
                                                         >
                                                             <Check className="w-4 h-4" />
                                                             อนุมัติ
                                                         </button>
                                                         <button
-                                                            onClick={() => handleStatusUpdate(user.id, 'pending')}
+                                                            onClick={() => handleStatusUpdate(user, 'pending')}
                                                             className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-amber-500 text-white rounded-xl font-medium hover:bg-amber-600 transition-colors"
                                                         >
                                                             <RotateCcw className="w-4 h-4" />
@@ -797,7 +910,7 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                                                 )}
 
                                                 {/* Role toggle for non-pending */}
-                                                {!isPending && user.role === 'user' ? (
+                                                {!isStaffMode && !isPending && user.role === 'user' ? (
                                                     <button
                                                         onClick={() => handleRoleUpdate(user.id, 'admin')}
                                                         className={`${isRejected ? '' : 'flex-1'} flex items-center justify-center gap-2 py-2.5 bg-purple-600 text-white rounded-xl font-medium hover:bg-purple-700 transition-colors`}
@@ -805,7 +918,7 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                                                         <Shield className="w-4 h-4" />
                                                         {isRejected ? '' : 'เลื่อนเป็น Admin'}
                                                     </button>
-                                                ) : !isPending && (
+                                                ) : !isStaffMode && !isPending && (
                                                     <button
                                                         onClick={() => handleRoleUpdate(user.id, 'user')}
                                                         className={`${isRejected ? '' : 'flex-1'} flex items-center justify-center gap-2 py-2.5 bg-gray-600 text-white rounded-xl font-medium hover:bg-gray-700 transition-colors`}
@@ -816,21 +929,23 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                                                 )}
 
                                                 {/* Edit button for mobile */}
-                                                <button
-                                                    onClick={() => openEditModal(user)}
-                                                    className="flex items-center justify-center gap-2 py-2.5 px-4 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors"
-                                                >
-                                                    <Pencil className="w-4 h-4" />
-                                                    แก้ไข
-                                                </button>
+                                                {!isStaffMode && (
+                                                    <button
+                                                        onClick={() => openEditModal(user)}
+                                                        className="flex items-center justify-center gap-2 py-2.5 px-4 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors"
+                                                    >
+                                                        <Pencil className="w-4 h-4" />
+                                                        แก้ไข
+                                                    </button>
+                                                )}
 
                                                 {/* Delete button for mobile */}
                                                 <button
-                                                    onClick={() => handleDeleteUser(user)}
+                                                    onClick={() => handleCloseUser(user)}
                                                     className="flex items-center justify-center gap-2 py-2.5 px-4 bg-red-600 text-white rounded-xl font-medium hover:bg-red-700 transition-colors"
                                                 >
                                                     <Trash2 className="w-4 h-4" />
-                                                    ลบ
+                                                    ปิดบัญชี
                                                 </button>
                                             </div>
                                         )}
@@ -843,7 +958,7 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
             </div>
 
             {/* Pagination */}
-            {filteredUsers.length > 0 && (
+            {!typeReviewQueue && filteredUsers.length > 0 && (
                 <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
                     <Pagination
                         currentPage={currentPage}
@@ -932,21 +1047,6 @@ export default function UserTable({ users, departments, isStaffMode = false }: {
                                     className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                                     placeholder="0812345678"
                                 />
-                            </div>
-
-                            {/* ประเภทผู้ใช้ */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">ประเภทผู้ใช้</label>
-                                <select
-                                    value={editForm.user_type}
-                                    onChange={(e) => setEditForm({ ...editForm, user_type: e.target.value })}
-                                    className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                                >
-                                    <option value="">-- เลือกประเภท --</option>
-                                    <option value="student">นักศึกษา</option>
-                                    <option value="lecturer">อาจารย์</option>
-                                    <option value="staff">บุคลากร</option>
-                                </select>
                             </div>
 
                             {/* รหัสนักศึกษา/บุคลากร */}

@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react'
 import { AlertTriangle, Trash2, Pencil, X, Save, AlertCircle, Phone, Mail, Building, Calendar, Clock, Loader2, Copy, Check, ShieldCheck, UserCheck } from 'lucide-react'
 import type { ReservationItemData } from '@/app/admin/reservations/actions'
 import type { BookingConflictInfo } from '@/lib/domain'
+import type { AdminReservationEdit } from '@/lib/schemas/reservationSchema'
 import { formatThaiDate } from '@/lib/formatThaiDate'
 
 // ==========================================
@@ -94,15 +95,7 @@ interface EditModalProps {
     reservation: ReservationItemData | null
     isProcessing: boolean
     onClose: () => void
-    onSave: (data: {
-        reservationId: string
-        startDate: string
-        endDate: string
-        pickupTime: string | null
-        returnTime: string | null
-        status: any
-        rejectionReason: string | null
-    }) => void
+    onSave: (data: AdminReservationEdit) => void
 }
 
 export function EditModal({ isOpen, reservation, isProcessing, onClose, onSave }: EditModalProps) {
@@ -110,7 +103,7 @@ export function EditModal({ isOpen, reservation, isProcessing, onClose, onSave }
     const [endDate, setEndDate] = useState('')
     const [pickupTime, setPickupTime] = useState('')
     const [returnTime, setReturnTime] = useState('')
-    const [status, setStatus] = useState<any>('pending')
+    const [status, setStatus] = useState<ReservationItemData['status'] | ''>('')
     const [rejectionReason, setRejectionReason] = useState('')
 
     useEffect(() => {
@@ -119,7 +112,7 @@ export function EditModal({ isOpen, reservation, isProcessing, onClose, onSave }
             setEndDate(reservation.end_date ? reservation.end_date.substring(0, 10) : '')
             setPickupTime(reservation.pickup_time ? reservation.pickup_time.substring(0, 5) : '')
             setReturnTime(reservation.return_time ? reservation.return_time.substring(0, 5) : '')
-            setStatus(reservation.status)
+            setStatus(reservation.status || '')
             setRejectionReason(reservation.rejection_reason || '')
         }
     }, [reservation])
@@ -128,14 +121,17 @@ export function EditModal({ isOpen, reservation, isProcessing, onClose, onSave }
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault()
+        const newReason = status === 'rejected' ? rejectionReason : null
         onSave({
             reservationId: reservation.id,
-            startDate,
-            endDate,
-            pickupTime: pickupTime || null,
-            returnTime: returnTime || null,
-            status,
-            rejectionReason: status === 'rejected' ? rejectionReason : null
+            expectedStatus: reservation.status,
+            expectedUpdatedAt: reservation.updated_at,
+            startDate: startDate !== reservation.start_date?.slice(0, 10) ? startDate : undefined,
+            endDate: endDate !== reservation.end_date?.slice(0, 10) ? endDate : undefined,
+            pickupTime: pickupTime !== (reservation.pickup_time?.slice(0, 5) ?? '') ? pickupTime || null : undefined,
+            returnTime: returnTime !== (reservation.return_time?.slice(0, 5) ?? '') ? returnTime || null : undefined,
+            status: status && status !== reservation.status ? status : undefined,
+            rejectionReason: newReason !== reservation.rejection_reason ? newReason : undefined,
         })
     }
 
@@ -212,9 +208,10 @@ export function EditModal({ isOpen, reservation, isProcessing, onClose, onSave }
                         <label className="block text-xs font-semibold text-gray-700 mb-1">สถานะการจอง</label>
                         <select
                             value={status}
-                            onChange={(e) => setStatus(e.target.value as any)}
+                            onChange={(e) => setStatus(e.target.value as ReservationItemData['status'])}
                             className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
                         >
+                            {!status && <option value="" disabled>ยังไม่ได้ระบุสถานะ</option>}
                             <option value="pending">รออนุมัติ</option>
                             <option value="approved">อนุมัติแล้ว</option>
                             <option value="ready">พร้อมรับ</option>
@@ -271,7 +268,7 @@ interface DeleteModalProps {
     reservation: ReservationItemData | null
     isProcessing: boolean
     onClose: () => void
-    onConfirm: (id: string) => void
+    onConfirm: (reservation: ReservationItemData) => void
 }
 
 export function DeleteModal({ isOpen, reservation, isProcessing, onClose, onConfirm }: DeleteModalProps) {
@@ -314,7 +311,7 @@ export function DeleteModal({ isOpen, reservation, isProcessing, onClose, onConf
                     </button>
                     <button
                         type="button"
-                        onClick={() => onConfirm(reservation.id)}
+                        onClick={() => onConfirm(reservation)}
                         disabled={isProcessing}
                         className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-sm font-medium transition-colors shadow-xs flex items-center justify-center gap-2"
                     >

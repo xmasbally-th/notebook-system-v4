@@ -25,7 +25,7 @@ export default function BorrowTabs({ equipmentId, loanForm, reservationForm, isC
                         }`}
                 >
                     <Clock className="w-4 h-4" />
-                    ยืมทันที
+                    ขอยืมวันนี้
                 </button>
                 <button
                     onClick={() => setActiveTab('reservation')}

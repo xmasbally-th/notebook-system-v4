@@ -17,27 +17,14 @@ export async function approveLoan(loanId: string) {
     console.log('[approveLoan] Starting approval for loan:', loanId)
 
     // 1. Auth Guard — requires staff or admin
-    const { user, error: authError } = await requireStaff()
-    if (authError || !user) {
+    const { user, profile, error: authError } = await requireStaff()
+    if (authError || !user || !profile) {
         return { success: false, error: authError || 'Unauthorized: Staff access required' }
     }
 
     const supabase = await createClient()
 
     try {
-        // Fetch role for activity log
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('role')
-            .eq('id', user.id)
-            .single()
-
-        if (!profile) {
-            return { success: false, error: 'Profile not found' }
-        }
-
-        console.log('[approveLoan] User role verified:', profile.role)
-
         // 2. Fetch loan details to validate dates
         console.log('[approveLoan] Fetching loan details for validation...')
         const { data: loanToValidate, error: fetchError } = await supabase
@@ -55,6 +42,16 @@ export async function approveLoan(loanId: string) {
         if (loanToValidate.status !== 'pending') {
             console.error('[approveLoan] Loan is not pending:', loanToValidate.status)
             throw new Error(`คำขอนี้ไม่อยู่ในสถานะรออนุมัติ (สถานะ: ${loanToValidate.status})`)
+        }
+
+        const { data: borrower, error: borrowerError } = await supabase
+            .from('profiles')
+            .select('status')
+            .eq('id', loanToValidate.user_id)
+            .maybeSingle()
+
+        if (borrowerError || borrower?.status !== 'approved') {
+            return { success: false, error: 'กรุณาตรวจสอบว่าบัญชีผู้ยืมได้รับการอนุมัติก่อนอนุมัติคำขอยืม' }
         }
 
         // Validate date range: end_date must be >= start_date
@@ -100,17 +97,17 @@ export async function approveLoan(loanId: string) {
                 updated_at: new Date().toISOString()
             })
             .eq('id', loanId)
+            .eq('status', 'pending')
             // Select relations for notification message
             .select('*, equipment(name, equipment_number), profiles!fk_loanrequests_profiles(first_name, last_name, user_id)')
-            .single()
+            .maybeSingle()
 
         if (error) {
             console.error('[approveLoan] Update error:', error)
             throw new Error(`Failed to approve loan: ${error.message}`)
         }
         if (!loan) {
-            console.error('[approveLoan] Loan not found after update')
-            throw new Error('Loan not found')
+            return { success: false, error: 'คำขอนี้ถูกดำเนินการแล้ว กรุณาโหลดข้อมูลใหม่' }
         }
 
         console.log('[approveLoan] Loan updated successfully:', loan.id)
@@ -200,25 +197,14 @@ export async function rejectLoan(loanId: string, reason: string) {
     console.log('[rejectLoan] Starting rejection for loan:', loanId)
 
     // 1. Auth Guard — requires staff or admin
-    const { user, error: authError } = await requireStaff()
-    if (authError || !user) {
+    const { user, profile, error: authError } = await requireStaff()
+    if (authError || !user || !profile) {
         return { success: false, error: authError || 'Unauthorized: Staff access required' }
     }
 
     const supabase = await createClient()
 
     try {
-        // Fetch role for activity log
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('role')
-            .eq('id', user.id)
-            .single()
-
-        if (!profile) {
-            return { success: false, error: 'Profile not found' }
-        }
-
         // 2. Update loan status
         const { data: loan, error } = await supabase
             .from('loanRequests')
@@ -230,14 +216,14 @@ export async function rejectLoan(loanId: string, reason: string) {
             .eq('id', loanId)
             .eq('status', 'pending') // Only reject pending loans
             .select('*, equipment(name, equipment_number), profiles!fk_loanrequests_profiles(first_name, last_name, user_id)')
-            .single()
+            .maybeSingle()
 
         if (error) {
             console.error('[rejectLoan] Update error:', error)
             throw new Error(`Failed to reject loan: ${error.message}`)
         }
         if (!loan) {
-            throw new Error('Loan not found or already processed')
+            return { success: false, error: 'คำขอนี้ถูกดำเนินการแล้ว กรุณาโหลดข้อมูลใหม่' }
         }
 
         // 2.5 Notify + Log (parallel: Discord + WeLPRU + Activity Log)

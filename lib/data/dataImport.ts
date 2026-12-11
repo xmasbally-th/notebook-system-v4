@@ -3,6 +3,7 @@
  */
 
 import { DataType, RATE_LIMITS } from './dataHelpers'
+import { parseCsvRows } from './csv'
 import { safeImportDataServer, ImportResult } from '../../app/admin/data-management/actions'
 
 export type { ImportResult }
@@ -23,57 +24,33 @@ export async function parseImportFile(file: File): Promise<{ data: any[]; errors
         }
     }
 
-    // CSV parsing
-    const lines = text.split('\n').filter(line => line.trim())
-    if (lines.length < 2) {
+    const csv = parseCsvRows(text)
+    if (csv.invalidLine !== undefined) {
+        return { data: [], errors: [`แถวที่ ${csv.invalidLine}: รูปแบบเครื่องหมายคำพูดใน CSV ไม่ถูกต้อง`] }
+    }
+
+    const [header, ...records] = csv.rows
+    if (!header || records.length === 0) {
         return { data: [], errors: ['ไฟล์ CSV ต้องมีหัวตารางและข้อมูลอย่างน้อย 1 แถว'] }
     }
 
-    const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''))
-    const data: any[] = []
+    const headers = header.values
+    if (headers.some(name => !name.trim()) || new Set(headers).size !== headers.length) {
+        return { data: [], errors: [`แถวที่ ${header.line}: หัวตาราง CSV ต้องมีชื่อคอลัมน์ครบและไม่ซ้ำกัน`] }
+    }
 
-    for (let i = 1; i < lines.length; i++) {
-        const values = parseCSVLine(lines[i])
+    const data: Record<string, string>[] = []
+    for (const { values, line } of records) {
         if (values.length !== headers.length) {
-            errors.push(`แถวที่ ${i + 1}: จำนวนคอลัมน์ไม่ตรงกับหัวตาราง`)
+            errors.push(`แถวที่ ${line}: จำนวนคอลัมน์ไม่ตรงกับหัวตาราง`)
             continue
         }
-
-        const record: Record<string, string> = {}
-        headers.forEach((header, index) => {
-            record[header] = values[index]
-        })
-        data.push(record)
+        data.push(Object.fromEntries(headers.map((header, index) => [header, values[index]])))
     }
 
     return { data, errors }
 }
 
-function parseCSVLine(line: string): string[] {
-    const result: string[] = []
-    let current = ''
-    let inQuotes = false
-
-    for (let i = 0; i < line.length; i++) {
-        const char = line[i]
-        if (char === '"') {
-            if (inQuotes && line[i + 1] === '"') {
-                current += '"'
-                i++
-            } else {
-                inQuotes = !inQuotes
-            }
-        } else if (char === ',' && !inQuotes) {
-            result.push(current.trim())
-            current = ''
-        } else {
-            current += char
-        }
-    }
-    result.push(current.trim())
-
-    return result
-}
 
 export async function validateImportData(
     data: any[],

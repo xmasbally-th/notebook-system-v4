@@ -1,16 +1,16 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { useRouter } from 'next/navigation'
-import { getSupabaseBrowserClient, getSupabaseCredentials, supabaseFetch } from '@/lib/supabase-helpers'
+import { getSupabaseBrowserClient, getSupabaseCredentials } from '@/lib/supabase-helpers'
+import BorrowerTypeRequest, { type BorrowerTypeProfile } from '@/components/profile/BorrowerTypeRequest'
 import { useProfile } from '@/hooks/useProfile'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
+import { getAuthReturnPath } from '@/lib/auth-return'
 import {
     User,
     Phone,
     Building2,
-    Briefcase,
     Loader2,
     ArrowLeft,
     Mail,
@@ -23,14 +23,7 @@ import {
     XCircle
 } from 'lucide-react'
 
-type UserType = 'student' | 'lecturer' | 'staff'
 type Status = 'pending' | 'approved' | 'rejected'
-
-const userTypeLabels: Record<UserType, string> = {
-    student: 'นักศึกษา',
-    lecturer: 'อาจารย์',
-    staff: 'บุคลากร'
-}
 
 const statusConfig: Record<Status, { label: string; color: string; icon: React.ReactNode }> = {
     pending: { label: 'รอการอนุมัติ', color: 'bg-yellow-100 dark:bg-yellow-950/40 text-yellow-800 dark:text-yellow-300 border-yellow-200 dark:border-yellow-900/50', icon: <Clock className="w-4 h-4" /> },
@@ -39,14 +32,22 @@ const statusConfig: Record<Status, { label: string; color: string; icon: React.R
 }
 
 export default function ProfilePage() {
-    const router = useRouter()
     const queryClient = useQueryClient()
     const [session, setSession] = useState<any>(null)
     const [isEditing, setIsEditing] = useState(false)
     const [isSubmitting, setIsSubmitting] = useState(false)
     const [successMessage, setSuccessMessage] = useState('')
+    const [returnPath, setReturnPath] = useState<string | null>(null)
 
-    const { data: profile, isLoading: profileLoading, error: profileError } = useProfile(session?.user?.id)
+    const { data: profile, isLoading: profileLoading, error: profileError, refetch } = useProfile(session?.user?.id)
+    const borrowerTypeProfile: BorrowerTypeProfile | undefined = profile ?? undefined
+    const pendingBorrowerType = borrowerTypeProfile?.pending_user_type
+
+    useEffect(() => {
+        if (!pendingBorrowerType || isEditing) return
+        const timer = setInterval(() => { void refetch() }, 15000)
+        return () => clearInterval(timer)
+    }, [pendingBorrowerType, isEditing, refetch])
 
     const [formData, setFormData] = useState({
         title: '',
@@ -54,7 +55,6 @@ export default function ProfilePage() {
         last_name: '',
         phone_number: '',
         user_id: '',
-        user_type: '' as UserType | '',
         department_id: '',
     })
 
@@ -83,6 +83,7 @@ export default function ProfilePage() {
         const client = getSupabaseBrowserClient()
         if (client) {
             client.auth.getSession().then(({ data: { session } }: any) => {
+                setReturnPath(getAuthReturnPath(new URLSearchParams(window.location.search).get('redirect')))
                 setSession(session)
             })
         }
@@ -96,7 +97,6 @@ export default function ProfilePage() {
                 last_name: profile.last_name || '',
                 phone_number: profile.phone_number || '',
                 user_id: profile.user_id || '',
-                user_type: profile.user_type || '',
                 department_id: profile.department_id || '',
             })
             // Force edit mode if user_id is missing
@@ -121,7 +121,6 @@ export default function ProfilePage() {
                 last_name: profile.last_name || '',
                 phone_number: profile.phone_number || '',
                 user_id: profile.user_id || '',
-                user_type: profile.user_type || '',
                 department_id: profile.department_id || '',
             })
         }
@@ -156,7 +155,6 @@ export default function ProfilePage() {
                     last_name: formData.last_name,
                     phone_number: formData.phone_number,
                     user_id: formData.user_id,
-                    user_type: formData.user_type || null,
                     department_id: formData.department_id || null,
                 })
             }
@@ -370,27 +368,6 @@ export default function ProfilePage() {
                                     </div>
                                 </div>
 
-                                {/* User Type */}
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1.5">
-                                        ประเภทผู้ใช้ <span className="text-red-500">*</span>
-                                    </label>
-                                    <div className="relative">
-                                        <select
-                                            required
-                                            className="w-full rounded-lg border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 shadow-sm border p-2.5 pl-10 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                                            value={formData.user_type}
-                                            onChange={e => setFormData({ ...formData, user_type: e.target.value as UserType })}
-                                        >
-                                            <option value="">-- เลือกประเภท --</option>
-                                            <option value="student">นักศึกษา</option>
-                                            <option value="lecturer">อาจารย์</option>
-                                            <option value="staff">บุคลากร</option>
-                                        </select>
-                                        <Briefcase className="w-4 h-4 text-gray-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                                    </div>
-                                </div>
-
                                 {/* Department */}
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1.5">
@@ -473,16 +450,6 @@ export default function ProfilePage() {
                                     </div>
 
                                     <div className="flex items-start gap-3 p-4 bg-gray-50 dark:bg-slate-800/40 rounded-xl">
-                                        <Briefcase className="w-5 h-5 text-gray-400 dark:text-slate-500 mt-0.5" />
-                                        <div>
-                                            <p className="text-xs text-gray-500 dark:text-slate-400 mb-1">ประเภทผู้ใช้</p>
-                                            <p className="font-medium text-gray-900 dark:text-slate-100">
-                                                {profile?.user_type ? userTypeLabels[profile.user_type as UserType] : '-'}
-                                            </p>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex items-start gap-3 p-4 bg-gray-50 dark:bg-slate-800/40 rounded-xl">
                                         <Building2 className="w-5 h-5 text-gray-400 dark:text-slate-500 mt-0.5" />
                                         <div>
                                             <p className="text-xs text-gray-500 dark:text-slate-400 mb-1">หน่วยงาน/ภาควิชา</p>
@@ -503,6 +470,17 @@ export default function ProfilePage() {
                         )}
                     </div>
                 </div>
+                    {!isEditing && profile?.status === 'approved' && borrowerTypeProfile && (
+                        <BorrowerTypeRequest
+                            profile={borrowerTypeProfile}
+                            refreshProfile={() => { void refetch() }}
+                        />
+                    )}
+                    {!isEditing && profile?.status === 'approved' && borrowerTypeProfile?.user_type && returnPath && (
+                        <Link href={returnPath} className="inline-block mt-4 text-blue-700 font-semibold underline">
+                            กลับไปยังอุปกรณ์
+                        </Link>
+                    )}
                     </>
                 )}
             </div>

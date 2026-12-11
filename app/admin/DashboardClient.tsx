@@ -7,6 +7,7 @@ import AdminPageHeader from '@/components/admin/AdminPageHeader'
 import { useSystemConfig } from '@/hooks/useSystemConfig'
 import { useRealtimeInvalidator } from '@/hooks/useRealtimeInvalidator'
 import { updateUserStatus } from '@/app/admin/users/actions'
+import type { AccountStatusSnapshot } from '@/lib/schemas/profileSchema'
 import { approveLoan, rejectLoan } from '@/app/staff/loans/actions'
 import { formatThaiDate } from '@/lib/formatThaiDate'
 import type {
@@ -72,6 +73,15 @@ const STATUS_COLORS = {
     maintenance: '#F59E0B' // Amber
 }
 
+function pendingAccountSnapshot(user: AdminPendingUser): AccountStatusSnapshot {
+    return {
+        userId: user.id,
+        expectedStatus: 'pending',
+        requestId: user.user_type_request_id,
+        isTypeApproved: Boolean(user.user_type),
+    }
+}
+
 export default function DashboardClient({ initialData }: DashboardClientProps) {
     const router = useRouter()
     const { data: systemConfig } = useSystemConfig()
@@ -102,15 +112,21 @@ export default function DashboardClient({ initialData }: DashboardClientProps) {
 
     // ─── User Actions ──────────────────────────────────────────────────
     const handleApproveUser = async (user: AdminPendingUser) => {
+        if (!user.user_type) {
+            const pendingType = user.pending_user_type ? USER_TYPE_LABELS[user.pending_user_type] : undefined
+            if (!pendingType || !user.user_type_request_id) return
+            if (!confirm(`ยืนยันอนุมัติบัญชีและประเภทผู้ยืมเป็น${pendingType.label}หรือไม่?`)) return
+        }
         setProcessingUserId(user.id)
         try {
-            const res = await updateUserStatus(user.id, 'approved')
+            const res = await updateUserStatus(pendingAccountSnapshot(user), 'approved')
             if (res.error) {
                 setFeedback({ type: 'error', message: res.error })
+                router.refresh()
             } else {
                 setFeedback({
                     type: 'success',
-                    message: `อนุมัติบัญชีของ "${user.first_name} ${user.last_name || ''}" เรียบร้อยแล้ว พร้อมส่งอีเมลแจ้งเตือน`
+                    message: `อนุมัติบัญชีของ "${user.first_name} ${user.last_name || ''}" เรียบร้อยแล้ว`
                 })
                 router.refresh()
             }
@@ -125,9 +141,11 @@ export default function DashboardClient({ initialData }: DashboardClientProps) {
         if (!rejectUserModal) return
         setIsSubmittingUserReject(true)
         try {
-            const res = await updateUserStatus(rejectUserModal.id, 'rejected', rejectUserReason.trim() || undefined)
+            const res = await updateUserStatus(pendingAccountSnapshot(rejectUserModal), 'rejected', rejectUserReason.trim() || undefined)
             if (res.error) {
                 alert(res.error)
+                setRejectUserModal(null)
+                router.refresh()
             } else {
                 setFeedback({
                     type: 'success',
@@ -424,7 +442,9 @@ export default function DashboardClient({ initialData }: DashboardClientProps) {
                                 ) : (
                                     <div className="space-y-2.5">
                                         {pendingUsers.map(user => {
-                                            const typeInfo = USER_TYPE_LABELS[user.user_type || 'student'] || USER_TYPE_LABELS.student
+                                            const displayType = user.user_type || user.pending_user_type
+                                            const typeInfo = displayType ? USER_TYPE_LABELS[displayType] : undefined
+                                            const canApprove = Boolean(user.user_type || (user.pending_user_type && user.user_type_request_id))
                                             const isProcessing = processingUserId === user.id
 
                                             return (
@@ -441,8 +461,8 @@ export default function DashboardClient({ initialData }: DashboardClientProps) {
                                                                 <span className="font-bold text-gray-900 dark:text-slate-100 text-sm">
                                                                     {user.title || ''}{user.first_name} {user.last_name || ''}
                                                                 </span>
-                                                                <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${typeInfo.bg} ${typeInfo.text}`}>
-                                                                    {typeInfo.label}
+                                                                <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${typeInfo?.bg || 'bg-gray-100'} ${typeInfo?.text || 'text-gray-600'}`}>
+                                                                    {typeInfo ? `${user.user_type ? 'ประเภทที่อนุมัติแล้ว' : 'ประเภทที่ขอ'} ${typeInfo.label}` : 'ยังไม่ได้ส่งประเภทผู้ยืม'}
                                                                 </span>
                                                             </div>
                                                             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-gray-500 dark:text-slate-400">
@@ -460,7 +480,7 @@ export default function DashboardClient({ initialData }: DashboardClientProps) {
                                                     <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
                                                         <button
                                                             type="button"
-                                                            disabled={isProcessing}
+                                                            disabled={isProcessing || !canApprove}
                                                             onClick={() => handleApproveUser(user)}
                                                             className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 disabled:opacity-50"
                                                         >

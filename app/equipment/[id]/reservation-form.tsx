@@ -1,10 +1,9 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { useReservationValidation } from '@/hooks/useReservationValidation'
-import { useProfile } from '@/hooks/useProfile'
 import { useEquipmentAvailability } from '@/hooks/useReservations'
 import { formatThaiDate } from '@/lib/formatThaiDate'
 import {
@@ -25,15 +24,15 @@ import EquipmentEvaluationAlert from '@/components/evaluations/EquipmentEvaluati
 
 interface ReservationFormProps {
     equipmentId: string
+    userId: string
+    userType: 'student' | 'lecturer' | 'staff'
+    userRole: 'user' | 'staff' | 'admin'
 }
 
-export default function ReservationForm({ equipmentId }: ReservationFormProps) {
+export default function ReservationForm({ equipmentId, userId, userType, userRole }: ReservationFormProps) {
     const router = useRouter()
-    const { data: profile } = useProfile()
-    const userType = profile?.user_type || 'student'
-    const userRole = profile?.role || 'user'
 
-    const { validateReservation, isLoading: validationLoading, config } = useReservationValidation(userType as 'student' | 'lecturer' | 'staff')
+    const { validateReservation, isLoading: validationLoading, config } = useReservationValidation(userType, userId)
     const { data: availability } = useEquipmentAvailability(equipmentId)
     const { pendingLoans, pendingCount, hasPendingEvaluations, isLoading: evalLoading } = usePendingEvaluations()
 
@@ -46,10 +45,6 @@ export default function ReservationForm({ equipmentId }: ReservationFormProps) {
     const [endDate, setEndDate] = useState('')
     const [pickupTime, setPickupTime] = useState('09:00')
     const [returnTime, setReturnTime] = useState('')
-
-    // Validation
-    const [validationErrors, setValidationErrors] = useState<string[]>([])
-    const [validationWarnings, setValidationWarnings] = useState<string[]>([])
 
     // Get min date (tomorrow for advance booking)
     const tomorrow = new Date()
@@ -109,45 +104,24 @@ export default function ReservationForm({ equipmentId }: ReservationFormProps) {
         })
     }
 
-    // Validate on date/time change
-    useEffect(() => {
-        if (!startDate || !endDate) {
-            setValidationErrors([])
-            setValidationWarnings([])
-            return
-        }
-
-        // Run main validation
-        const result = validateReservation(startDate, endDate)
-
-        // Time-slot conflict check
-        const conflictErrors: string[] = []
-        if (hasConflictBooking(startDate, endDate, pickupTime, returnTime)) {
-            conflictErrors.push('⚠️ อุปกรณ์ชิ้นนี้มีผู้ใช้จอง/ยืมไว้แล้วในช่วงเวลาดังกล่าว กรุณาปรับเปลี่ยนวันและเวลาเพื่อไม่ให้ตรงกัน')
-        }
-
-        setValidationErrors([...result.errors, ...conflictErrors])
-        setValidationWarnings(result.warnings)
-    }, [startDate, endDate, pickupTime, returnTime, availability, validateReservation])
+    const dateValidation = startDate && endDate ? validateReservation(startDate, endDate) : null
+    const validationWarnings = dateValidation?.warnings ?? []
+    const validationErrors = [...(dateValidation?.errors ?? [])]
+    if (hasConflictBooking(startDate, endDate, pickupTime, returnTime)) {
+        validationErrors.push('⚠️ อุปกรณ์ชิ้นนี้มีผู้ใช้จอง/ยืมไว้แล้วในช่วงเวลาดังกล่าว กรุณาปรับเปลี่ยนวันและเวลาเพื่อไม่ให้ตรงกัน')
+    }
 
     async function handleSubmit(e: React.FormEvent) {
         e.preventDefault()
 
         if (hasPendingEvaluations) {
-            setValidationErrors([
+            setError(
                 `⚠️ ไม่สามารถส่งคำขอจองได้: คุณมีรายการยืมที่ส่งคืนแล้วแต่ยังไม่ได้ทำแบบประเมินความพึงพอใจ (${pendingCount} รายการ) กรุณาทำแบบประเมินให้เสร็จสิ้นก่อนจองอุปกรณ์`
-            ])
+            )
             return
         }
 
-        if (hasConflictBooking(startDate, endDate, pickupTime, returnTime)) {
-            setValidationErrors(['⚠️ อุปกรณ์ชิ้นนี้มีผู้ใช้จอง/ยืมไว้แล้วในช่วงเวลาดังกล่าว กรุณาปรับเปลี่ยนวันและเวลาเพื่อไม่ให้ตรงกัน'])
-            return
-        }
-
-        if (validationErrors.length > 0) {
-            return
-        }
+        if (!dateValidation?.isValid || validationErrors.length > 0) return
 
         setLoading(true)
         setError(null)

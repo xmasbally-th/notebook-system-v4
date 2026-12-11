@@ -4,8 +4,11 @@ import { useState, useEffect, useActionState } from 'react'
 import { useRouter } from 'next/navigation'
 import { getSupabaseBrowserClient, getSupabaseCredentials } from '@/lib/supabase-helpers'
 import { Loader2 } from 'lucide-react'
-import { completeRegistrationAction, RegistrationState } from '@/app/register/actions'
+import { completeRegistrationAction, type RegistrationState } from '@/app/register/actions'
 import Turnstile from 'react-turnstile'
+import { getAuthReturnPath, withAuthReturn } from '@/lib/auth-return'
+import { BORROWER_TYPES, BORROWER_TYPE_LABELS, isBorrowerType } from '@/lib/borrower-type'
+import { BorrowerTypeStatus, type BorrowerTypeProfile } from '@/components/profile/BorrowerTypeRequest'
 
 // Types
 type Department = { id: string, name: string }
@@ -16,6 +19,8 @@ export default function CompleteProfilePage() {
     const router = useRouter()
     const [departments, setDepartments] = useState<Department[]>([])
     const [turnstileToken, setTurnstileToken] = useState('')
+    const [typeProfile, setTypeProfile] = useState<BorrowerTypeProfile | null>(null)
+    const [loadError, setLoadError] = useState('')
 
     // Form State for controlled inputs (needed for fetching initial data)
     const [title, setTitle] = useState('นาย')
@@ -23,7 +28,7 @@ export default function CompleteProfilePage() {
     const [lastName, setLastName] = useState('')
     const [phone, setPhone] = useState('')
     const [userId, setUserId] = useState('')
-    const [userType, setUserType] = useState('student')
+    const [userType, setUserType] = useState('')
     const [departmentId, setDepartmentId] = useState('')
 
     const [state, formAction, isPending] = useActionState(completeRegistrationAction, initialState)
@@ -31,11 +36,12 @@ export default function CompleteProfilePage() {
     // Fetch initial data
     useEffect(() => {
         const init = async () => {
+            const returnPath = new URLSearchParams(window.location.search).get('redirect')
             const client = getSupabaseBrowserClient()
             const { url, key } = getSupabaseCredentials()
 
             if (!client || !url || !key) {
-                router.replace('/login')
+                router.replace(withAuthReturn('/login', returnPath))
                 return
             }
 
@@ -43,7 +49,7 @@ export default function CompleteProfilePage() {
             const { data: { user } } = await client.auth.getUser()
             const { data: { session } } = await client.auth.getSession()
             if (!user || !session) {
-                router.replace('/login')
+                router.replace(withAuthReturn('/login', returnPath))
                 return
             }
 
@@ -52,13 +58,21 @@ export default function CompleteProfilePage() {
 
             // 2. Load current profile using direct fetch
             const profileRes = await fetch(
-                `${url}/rest/v1/profiles?id=eq.${user.id}&select=first_name,last_name,title,phone_number,user_type,department_id`,
+                `${url}/rest/v1/profiles?id=eq.${user.id}&select=first_name,last_name,title,phone_number,user_type,pending_user_type,legacy_user_type,rejected_user_type,user_type_reject_reason,department_id,user_id`,
                 { headers: { 'apikey': key, 'Authorization': `Bearer ${authToken}` } }
             )
+            if (!profileRes.ok) throw new Error('Profile unavailable')
             const profiles = await profileRes.json()
             const profile = profiles?.[0]
+            if (!profile) throw new Error('Profile unavailable')
 
             if (profile) {
+                if (profile.title) setTitle(profile.title)
+                if (profile.phone_number) setPhone(profile.phone_number)
+                if (profile.user_id) setUserId(profile.user_id)
+                const existingType = profile.user_type ?? profile.pending_user_type ?? profile.rejected_user_type
+                if (isBorrowerType(existingType)) setUserType(existingType)
+                if (profile.department_id) setDepartmentId(profile.department_id)
                 // If first_name contains full name from Google (no last_name), split it
                 if (profile.first_name && !profile.last_name) {
                     const nameParts = profile.first_name.trim().split(/\s+/)
@@ -82,19 +96,26 @@ export default function CompleteProfilePage() {
                 `${url}/rest/v1/departments?is_active=eq.true&select=id,name&order=name.asc`,
                 { headers: { 'apikey': key, 'Authorization': `Bearer ${authToken}` } }
             )
+            if (!deptRes.ok) throw new Error('Departments unavailable')
             const depts = await deptRes.json()
-            if (depts) setDepartments(depts)
+            setDepartments(depts)
+            setTypeProfile(profile)
         }
-        init()
+        void init().catch(() => setLoadError('โหลดข้อมูลสำหรับลงทะเบียนไม่สำเร็จ กรุณาโหลดหน้าใหม่'))
     }, [router])
 
     // Handle Success Redirect
     useEffect(() => {
         if (state.success) {
             // Force hard reload to clear AuthGuard cache
-            window.location.href = '/'
+            const returnPath = getAuthReturnPath(new URLSearchParams(window.location.search).get('redirect'))
+            const destination = state.next === 'pending-approval' ? withAuthReturn('/pending-approval', returnPath)
+                : state.next === 'profile' ? '/profile' : returnPath || '/'
+            window.location.replace(destination)
         }
-    }, [state.success, router])
+    }, [state.next, state.success])
+
+    const approvedType = isBorrowerType(typeProfile?.user_type) ? typeProfile.user_type : null
 
     return (
         <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
@@ -112,9 +133,9 @@ export default function CompleteProfilePage() {
                     <form className="space-y-6" action={formAction}>
 
                         {/* Error Message */}
-                        {state.error && (
-                            <div className="p-3 rounded-md bg-red-50 text-red-600 text-sm">
-                                {state.error}
+                        {(state.error || loadError) && (
+                            <div role="alert" className="p-3 rounded-md bg-red-50 text-red-600 text-sm">
+                                {state.error || loadError}
                             </div>
                         )}
 
@@ -191,19 +212,27 @@ export default function CompleteProfilePage() {
 
                         {/* Type & Dept */}
                         <div>
-                            <label htmlFor="user-type" className="block text-sm font-medium text-gray-700">ประเภทผู้ใช้งาน</label>
-                            <select
-                                id="user-type"
-                                name="user-type"
-                                required
-                                className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border p-2"
-                                value={userType}
-                                onChange={e => setUserType(e.target.value)}
-                            >
-                                <option value="student">นักศึกษา (Student)</option>
-                                <option value="lecturer">อาจารย์ (Lecturer)</option>
-                                <option value="staff">เจ้าหน้าที่ (Staff)</option>
-                            </select>
+                            {typeProfile && <BorrowerTypeStatus profile={typeProfile} />}
+                            {approvedType ? (
+                                <input type="hidden" name="user-type" value={approvedType} />
+                            ) : (
+                                <div className="mt-3">
+                                    <label htmlFor="user-type" className="block text-sm font-medium text-gray-700">
+                                        ประเภทผู้ยืมที่ขออนุมัติ
+                                    </label>
+                                    <select
+                                        id="user-type"
+                                        name="user-type"
+                                        required
+                                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border p-2"
+                                        value={userType}
+                                        onChange={e => setUserType(e.target.value)}
+                                    >
+                                        <option value="">เลือกประเภทผู้ยืม</option>
+                                        {BORROWER_TYPES.map(type => <option key={type} value={type}>{BORROWER_TYPE_LABELS[type]}</option>)}
+                                    </select>
+                                </div>
+                            )}
                         </div>
 
                         <div>
@@ -237,7 +266,7 @@ export default function CompleteProfilePage() {
 
                             <button
                                 type="submit"
-                                disabled={isPending || !turnstileToken}
+                                disabled={isPending || !turnstileToken || !typeProfile}
                                 className="flex w-full justify-center rounded-md border border-transparent bg-indigo-600 py-2 px-4 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 {isPending ? (
@@ -246,7 +275,7 @@ export default function CompleteProfilePage() {
                                         กำลังบันทึก...
                                     </>
                                 ) : (
-                                    'ยืนยันลงทะเบียน'
+                                    approvedType ? 'บันทึกข้อมูลส่วนตัว' : 'ส่งข้อมูลเพื่อขออนุมัติ'
                                 )}
                             </button>
                         </div>

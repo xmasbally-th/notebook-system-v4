@@ -2,15 +2,19 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { getSupabaseCredentials } from '@/lib/supabase-helpers'
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import StaffPageHeader from '@/components/staff/StaffPageHeader'
 import {
     RotateCcw, CheckCircle, AlertTriangle, User, Package,
     Calendar, Search, ClipboardCheck, Camera
 } from 'lucide-react'
 import { useToast } from '@/components/ui/toast'
-import { returnLoan } from './actions'
+import { lookupStaffReturnLoan, returnLoan } from './actions'
+import { parseStaffReturnCode, selectStaffReturnMatches, type StaffReturnLoan } from '@/lib/staff-return-lookup'
+import StaffReturnMatches from '@/components/staff/StaffReturnMatches'
 import QrScannerModal from '@/components/scanner/QrScannerModal'
+import { formatBangkokDate, formatLoanReturnTime, getLoanDaysOverdue } from '@/lib/domain/loan-deadline'
+import { formatRecordedReturnCondition } from '@/lib/domain/return-condition'
 
 type ConditionType = 'good' | 'damaged' | 'missing_parts'
 
@@ -25,7 +29,7 @@ export default function StaffReturnsPage() {
     const toast = useToast()
     const [searchTerm, setSearchTerm] = useState('')
     const [showReturnModal, setShowReturnModal] = useState(false)
-    const [selectedLoan, setSelectedLoan] = useState<any>(null)
+    const [selectedLoan, setSelectedLoan] = useState<StaffReturnLoan | null>(null)
     const [condition, setCondition] = useState<ConditionType>('good')
     const [notes, setNotes] = useState('')
 
@@ -61,8 +65,7 @@ export default function StaffReturnsPage() {
             loanId: string,
             equipmentId: string,
             condition: ConditionType,
-            notes: string,
-            loanUserId: string
+            notes: string
         }) => {
             const result = await returnLoan({
                 loanId,
@@ -73,17 +76,21 @@ export default function StaffReturnsPage() {
             if (!result.success) {
                 throw new Error(result.error || 'เกิดข้อผิดพลาดในการดำเนินการ')
             }
-            return { condition }
+            return result
         },
-        onSuccess: ({ condition }) => {
+        onSuccess: ({ applied, condition }, { loanId }) => {
+            queryClient.setQueryData<StaffReturnLoan[]>(['staff-active-loans'], loans => loans?.filter(loan => loan.id !== loanId))
             queryClient.invalidateQueries({ queryKey: ['staff-active-loans'] })
+            queryClient.invalidateQueries({ queryKey: ['staff-overdue-loans'] })
             queryClient.invalidateQueries({ queryKey: ['staff-dashboard-stats'] })
             setShowReturnModal(false)
             setSelectedLoan(null)
             setCondition('good')
             setNotes('')
 
-            if (condition === 'good') {
+            if (!applied) {
+                toast.success(`รายการนี้บันทึกรับคืนแล้ว (${formatRecordedReturnCondition(condition)})`)
+            } else if (condition === 'good') {
                 toast.success('บันทึกการคืนเรียบร้อยแล้ว')
             } else {
                 toast.warning('บันทึกการคืนแล้ว - อุปกรณ์ถูกส่งซ่อมบำรุง')
@@ -107,7 +114,9 @@ export default function StaffReturnsPage() {
         })
     }, [activeLoans, searchTerm])
 
-    const handleReturnClick = (loan: any) => {
+    const handleReturnClick = (loan: StaffReturnLoan) => {
+        if (!loan.equipment) return
+        setReturnChoices([])
         setSelectedLoan(loan)
         setCondition('good')
         setNotes('')
@@ -118,70 +127,60 @@ export default function StaffReturnsPage() {
         if (selectedLoan) {
             processReturnMutation.mutate({
                 loanId: selectedLoan.id,
-                equipmentId: selectedLoan.equipment?.id,
+                equipmentId: selectedLoan.equipment.id,
                 condition,
-                notes,
-                loanUserId: selectedLoan.user_id
+                notes
             })
         }
     }
 
     const [showScanner, setShowScanner] = useState(false)
+    const [equipmentCode, setEquipmentCode] = useState('')
+    const [returnChoices, setReturnChoices] = useState<StaffReturnLoan[]>([])
+    const [isLookingUp, setIsLookingUp] = useState(false)
+    const lookupPending = useRef(false)
 
-    const handleScanCode = (code: string) => {
-        let cleanCode = code.trim()
-        const urlMatch = cleanCode.match(/\/(?:equipment|eq)\/([0-9a-fA-F-]{36})/)
-        if (urlMatch && urlMatch[1]) {
-            cleanCode = urlMatch[1]
-        } else {
-            const pathMatch = cleanCode.match(/\/(?:equipment|eq)\/([^\/\?#]+)/)
-            if (pathMatch && pathMatch[1]) {
-                cleanCode = decodeURIComponent(pathMatch[1])
-            }
-        }
-        const stripped = cleanCode.replace(/^#/, '').toLowerCase()
-
-        const matchedLoan = activeLoans?.find((loan: any) => {
-            return (
-                loan.equipment?.id === cleanCode ||
-                (loan.equipment?.equipment_number || '').toLowerCase() === stripped
-            )
-        })
-
-        setTimeout(() => {
-            setShowScanner(false)
-            if (matchedLoan) {
-                handleReturnClick(matchedLoan)
-            } else {
-                toast.error(`ไม่พบรายการยืมที่กำลังใช้งานของอุปกรณ์ "${cleanCode}"`)
-            }
-        }, 400)
-    }
-
-    const formatDate = (dateString: string) => {
-        return new Date(dateString).toLocaleDateString('th-TH', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric'
-        })
-    }
-
-    const isOverdue = (request: any) => {
-        const endDate = new Date(request.end_date)
-        const now = new Date()
-
-        if (request.return_time) {
-            const [hours, minutes] = request.return_time.split(':').map(Number)
-            endDate.setHours(hours, minutes, 0, 0)
-            return endDate < now
+    const findReturnLoan = async (rawCode: string, allowPartial: boolean) => {
+        if (lookupPending.current) return
+        setShowScanner(false)
+        setReturnChoices([])
+        const code = parseStaffReturnCode(rawCode)
+        if (!code) {
+            toast.error('กรุณาระบุหมายเลขอุปกรณ์ที่ถูกต้อง')
+            return
         }
 
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-        today.setHours(0, 0, 0, 0)
+        // Read the current cache even if the scanner opened before the list loaded.
+        const cached = queryClient.getQueryData<StaffReturnLoan[]>(['staff-active-loans']) ?? []
+        const value = code.value.toLowerCase()
+        const matches = cached.filter(loan => (code.isId ? loan.equipment?.id : loan.equipment?.equipment_number)
+            ?.toLowerCase() === value)
+        const cacheResult = selectStaffReturnMatches(matches, true)
+        if (cacheResult.kind === 'exact') {
+            handleReturnClick(cacheResult.loan)
+            return
+        }
+        if (cacheResult.kind === 'choices') {
+            setReturnChoices(cacheResult.loans)
+            return
+        }
 
-        const loanEndDate = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate())
-        return loanEndDate < today
+        lookupPending.current = true
+        setIsLookingUp(true)
+        try {
+            const result = await lookupStaffReturnLoan(rawCode, allowPartial)
+            if (result.kind === 'exact') handleReturnClick(result.loan)
+            else if (result.kind === 'choices') setReturnChoices(result.loans)
+            else toast.error(result.kind === 'error' ? result.message : 'ไม่พบรายการยืมที่กำลังใช้งานสำหรับหมายเลขนี้')
+        } catch {
+            toast.error('ค้นหารายการยืมไม่สำเร็จ กรุณาลองใหม่')
+        } finally {
+            lookupPending.current = false
+            setIsLookingUp(false)
+        }
     }
+
+    const now = new Date()
 
     return (
         <div className="space-y-6">
@@ -201,12 +200,49 @@ export default function StaffReturnsPage() {
                 <button
                     type="button"
                     onClick={() => setShowScanner(true)}
+                    disabled={isLookingUp}
                     className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm hover:shadow transition-all whitespace-nowrap"
                 >
                     <Camera className="w-4 h-4" />
                     <span>สแกน QR รับคืน</span>
                 </button>
             </div>
+
+            <form
+                aria-label="ค้นหารายการคืนด้วยหมายเลขอุปกรณ์"
+                className="flex flex-col gap-2 rounded-xl border border-gray-200 bg-white p-4 sm:flex-row sm:items-end"
+                onSubmit={event => {
+                    event.preventDefault()
+                    if (equipmentCode.trim()) void findReturnLoan(equipmentCode, true)
+                }}
+            >
+                <label className="flex-1 text-sm font-medium text-gray-800">
+                    หมายเลขอุปกรณ์
+                    <input
+                        type="text"
+                        value={equipmentCode}
+                        onChange={event => {
+                            setEquipmentCode(event.target.value)
+                            setReturnChoices([])
+                        }}
+                        disabled={isLookingUp}
+                        className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 focus-visible:outline-emerald-600"
+                        placeholder="เช่น NB-001"
+                        autoCapitalize="characters"
+                        autoComplete="off"
+                    />
+                </label>
+                <button
+                    type="submit"
+                    disabled={isLookingUp || !equipmentCode.trim()}
+                    className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                >
+                    ค้นหารายการคืน
+                </button>
+            </form>
+            {isLookingUp && <p role="status" className="text-sm text-gray-700">กำลังค้นหารายการยืม…</p>}
+            <StaffReturnMatches loans={returnChoices} onSelect={handleReturnClick} />
+
 
             {/* Active Loans List */}
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
@@ -255,7 +291,7 @@ export default function StaffReturnsPage() {
                 ) : (
                     <div className="divide-y divide-gray-100">
                         {filteredLoans.map((loan: any) => {
-                            const overdue = isOverdue(loan)
+                            const overdue = getLoanDaysOverdue(loan, now) > 0
                             return (
                                 <div key={loan.id} className={`p-5 hover:bg-gray-50 transition-colors ${overdue ? 'bg-red-50/50' : ''}`}>
                                     <div className="flex flex-col gap-4">
@@ -308,10 +344,8 @@ export default function StaffReturnsPage() {
                                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                                                 <span className="text-gray-500">กำหนดคืน:</span>
                                                 <span className={`font-semibold ${overdue ? 'text-red-600' : 'text-gray-700'}`}>
-                                                    {formatDate(loan.end_date)}
-                                                    {loan.return_time && (
-                                                        <span className="ml-1">เวลา {loan.return_time.slice(0, 5)} น.</span>
-                                                    )}
+                                                    {formatBangkokDate(loan.end_date)}
+                                                    <span className="ml-1">เวลา {formatLoanReturnTime(loan.return_time)} น.</span>
                                                 </span>
                                                 {overdue && (
                                                     <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-100 text-red-700 text-xs font-medium rounded-full">
@@ -442,8 +476,7 @@ export default function StaffReturnsPage() {
             <QrScannerModal
                 isOpen={showScanner}
                 onClose={() => setShowScanner(false)}
-                onScanSuccess={handleScanCode}
-                autoCloseDelayMs={400}
+                onScanSuccess={code => findReturnLoan(code, false)}
                 title="สแกน QR รับคืนอุปกรณ์"
             />
         </div>

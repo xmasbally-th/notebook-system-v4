@@ -68,28 +68,56 @@ async function fetchWithRetry(
 
 // ─── Main export ──────────────────────────────────────────────────────────────
 
+type DiscordWebhookConfig = {
+    discord_webhook_url?: string | null
+    discord_webhook_auth?: string | null
+    discord_webhook_reservations?: string | null
+    discord_webhook_maintenance?: string | null
+}
+
+function getDiscordWebhook(config: DiscordWebhookConfig, type: NotificationType): string | null {
+    const specific = {
+        auth: config.discord_webhook_auth,
+        reservation: config.discord_webhook_reservations,
+        maintenance: config.discord_webhook_maintenance,
+        loan: null,
+        general: null,
+    }
+    return specific[type] || config.discord_webhook_url || null
+}
+
+function discordRequest(payload: string | DiscordPayload): RequestInit {
+    const body = typeof payload === 'string'
+        ? { content: payload, username: 'Notebook System Bot' }
+        : {
+            username: payload.username || 'Notebook System Bot',
+            content: payload.content,
+            embeds: payload.embeds,
+            ...(payload.avatar_url && { avatar_url: payload.avatar_url })
+        }
+    return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+}
+
+// The outbox owns retries. Keep each attempt bounded and avoid logging provider payloads.
+async function sendOnce(url: string, options: RequestInit): Promise<boolean> {
+    const response = await fetch(url, { ...options, redirect: 'manual', signal: AbortSignal.timeout(8000) })
+    await response.body?.cancel().catch(() => {})
+    return response.ok
+}
+
+export async function sendDiscordDelivery(
+    payload: DiscordPayload, type: NotificationType, config: DiscordWebhookConfig
+): Promise<boolean> {
+    const webhook = getDiscordWebhook(config, type)
+    return webhook ? sendOnce(webhook, discordRequest(payload)) : false
+}
+
 export async function sendDiscordNotification(
     payload: string | DiscordPayload,
     type: NotificationType = 'general'
 ) {
     try {
         let discordWebhookUrl: string | null = null
-
-        // Helper to select the correct webhook URL based on type
-        const getWebhookUrl = (config: any): string | null => {
-            switch (type) {
-                case 'auth':
-                    return config.discord_webhook_auth || config.discord_webhook_url || null
-                case 'reservation':
-                    return config.discord_webhook_reservations || config.discord_webhook_url || null
-                case 'maintenance':
-                    return config.discord_webhook_maintenance || config.discord_webhook_url || null
-                case 'loan':
-                case 'general':
-                default:
-                    return config.discord_webhook_url || null
-            }
-        }
 
         // 1. Fetch config using Service Role (bypasses RLS — most reliable)
         // system_config is a single-row table with id = 1
@@ -106,7 +134,7 @@ export async function sendDiscordNotification(
                     .single()
 
                 if (config) {
-                    discordWebhookUrl = getWebhookUrl(config)
+                    discordWebhookUrl = getDiscordWebhook(config, type)
                 }
             } catch (e) {
                 console.error('[Discord] Failed to fetch config with Service Role:', e)
@@ -118,26 +146,7 @@ export async function sendDiscordNotification(
             return
         }
 
-        // Format request body (support both plain text and rich embeds)
-        const requestBody = typeof payload === 'string'
-            ? { content: payload, username: 'Notebook System Bot' }
-            : {
-                username: payload.username || 'Notebook System Bot',
-                content: payload.content,
-                embeds: payload.embeds,
-                ...(payload.avatar_url && { avatar_url: payload.avatar_url })
-            }
-
-        // 2. Send with retry
-        await fetchWithRetry(
-            discordWebhookUrl,
-            {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(requestBody),
-            },
-            2 // up to 3 total attempts
-        )
+        await fetchWithRetry(discordWebhookUrl, discordRequest(payload), 2)
     } catch (error) {
         // Never throw — notification failures must not break the main action
         console.error('[Discord] Error in sendDiscordNotification:', error)
@@ -162,6 +171,22 @@ function safeLink(link: string | undefined): string | undefined {
         return undefined; // Drop link if it's too long instead of breaking it
     }
     return link;
+}
+
+export async function sendWelpruDelivery(
+    recipient: string, message: { title: string; body: string; link?: string }, apiKey: string | null
+): Promise<boolean> {
+    if (!apiKey) return false
+    return sendOnce(WELPRU_API_URL + '/notify/user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
+        body: JSON.stringify({
+            user_id: recipient,
+            title: truncateText(message.title, 50),
+            body: truncateText(message.body, 250),
+            ...(message.link && message.link.length <= 255 && { link: message.link }),
+        }),
+    })
 }
 
 export interface WeLPRUDirectMessageParams {

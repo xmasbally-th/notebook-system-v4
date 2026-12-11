@@ -1,4 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
+import type { Database } from '@/supabase/types'
+
+type StaffDashboardCounts = Database['public']['Functions']['get_staff_dashboard_counts']['Returns'][number]
 
 export interface StaffDashboardStats {
     pending: number
@@ -120,45 +123,29 @@ export interface StaffActionQueues {
 }
 
 /**
- * Fetch staff dashboard stats using parallel queries.
+ * Fetch the staff dashboard counts from a single database snapshot.
  */
 export async function getStaffDashboardStats(): Promise<StaffDashboardStats> {
     try {
         const supabase = await createClient()
-        const now = new Date()
-        const todayStr = now.toISOString().split('T')[0]
-        const todayStartIso = `${todayStr}T00:00:00.000Z`
-        const todayEndIso = `${todayStr}T23:59:59.999Z`
+        const utcDay = new Date().toISOString().slice(0, 10)
+        const { data, error } = await supabase
+            .rpc('get_staff_dashboard_counts', { p_utc_day: utcDay })
+            .single()
+            .overrideTypes<StaffDashboardCounts, { merge: false }>()
 
-        const [
-            totalResult,
-            pendingResult,
-            approvedResult,
-            overdueResult,
-            pendingResResult,
-            todayBorrowedResult,
-            todayReturnedResult,
-            todayDueResult
-        ] = await Promise.all([
-            supabase.from('loanRequests').select('*', { count: 'exact', head: true }),
-            supabase.from('loanRequests').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
-            supabase.from('loanRequests').select('*', { count: 'exact', head: true }).eq('status', 'approved'),
-            supabase.from('loanRequests').select('*', { count: 'exact', head: true }).eq('status', 'approved').lt('end_date', todayStr),
-            supabase.from('reservations').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
-            supabase.from('loanRequests').select('*', { count: 'exact', head: true }).eq('status', 'approved').gte('updated_at', todayStartIso),
-            supabase.from('loanRequests').select('*', { count: 'exact', head: true }).eq('status', 'returned').gte('updated_at', todayStartIso),
-            supabase.from('loanRequests').select('*', { count: 'exact', head: true }).eq('status', 'approved').gte('end_date', todayStartIso).lte('end_date', todayEndIso)
-        ])
+        if (error) throw error
+        if (!data) throw new Error('Staff dashboard counts were empty')
 
         return {
-            total: totalResult.count ?? 0,
-            pending: pendingResult.count ?? 0,
-            approved: approvedResult.count ?? 0,
-            overdue: overdueResult.count ?? 0,
-            pendingReservations: pendingResResult.count ?? 0,
-            todayBorrowed: todayBorrowedResult.count ?? 0,
-            todayReturned: todayReturnedResult.count ?? 0,
-            todayDue: todayDueResult.count ?? 0,
+            total: data.total,
+            pending: data.pending,
+            approved: data.approved,
+            overdue: data.overdue,
+            pendingReservations: data.pending_reservations,
+            todayBorrowed: data.today_borrowed,
+            todayReturned: data.today_returned,
+            todayDue: data.today_due,
         }
     } catch (e: any) {
         if (e?.digest === 'DYNAMIC_SERVER_USAGE') {
