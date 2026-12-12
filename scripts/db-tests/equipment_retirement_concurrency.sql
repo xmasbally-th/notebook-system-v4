@@ -26,6 +26,8 @@ VALUES ('72000000-0000-4000-8000-000000000001', 'RETIRE-FIRST', 'Retire first'),
        ('72000000-0000-4000-8000-000000000005', 'RETIRE-NULL', 'Legacy state fixture'),
        ('72000000-0000-4000-8000-000000000006', 'RETIRE-SPECIAL', 'Special-loan fixture'),
        ('72000000-0000-4000-8000-000000000007', 'RETIRE-REPAIR', 'Damaged return and next pickup fixture');
+-- Pin the before-state for both rollback checks, including on installations defaulting to active.
+UPDATE public.equipment SET status = 'ready' WHERE id = '72000000-0000-4000-8000-000000000004';
 UPDATE public.equipment SET is_active = NULL WHERE id = '72000000-0000-4000-8000-000000000005';
 UPDATE public.equipment SET equipment_type_id = '75000000-0000-4000-8000-000000000001'
 WHERE id IN ('72000000-0000-4000-8000-000000000001', '72000000-0000-4000-8000-000000000006');

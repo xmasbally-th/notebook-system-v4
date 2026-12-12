@@ -33,6 +33,9 @@ VALUES ('82000000-0000-4000-8000-000000000001', 'W03-PICKUP', 'Reservation picku
        ('82000000-0000-4000-8000-000000000002', 'W03-MULTI', 'Several reservations fixture'),
        ('82000000-0000-4000-8000-000000000003', 'W03-BORROW', 'Alternate active loan fixture');
 
+-- Without a reserved label, the second hold must leave the original ready state intact.
+UPDATE public.equipment SET status = 'ready' WHERE equipment_number = 'W03-MULTI';
+
 INSERT INTO public.reservations (id, user_id, equipment_id, status, start_date, end_date, updated_at)
 VALUES ('83000000-0000-4000-8000-000000000001', '81000000-0000-4000-8000-000000000003',
         '82000000-0000-4000-8000-000000000001', 'ready', now(), now() + interval '1 day', NULL),

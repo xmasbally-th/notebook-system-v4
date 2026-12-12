@@ -60,6 +60,8 @@ DECLARE
   conflict_id CONSTANT uuid := '43000000-0000-4000-8000-000000000004';
   rollback_id CONSTANT uuid := '43000000-0000-4000-8000-000000000005';
   begins CONSTANT date := '2026-12-01';
+  hold_status CONSTANT text := CASE WHEN 'reserved' = ANY(enum_range(NULL::public.equipment_status)::text[])
+    THEN 'reserved' ELSE 'ready' END;
   created record;
   equipment_in_conflict uuid;
 BEGIN
@@ -107,7 +109,8 @@ BEGIN
   ASSERT NOT public.transition_special_loan_atomic(internal_id, actor_id, 'returned'), 'Duplicate return is a no-op';
   ASSERT (SELECT status = 'returned' AND returned_at IS NOT NULL AND returned_by = actor_id
           FROM public.special_loan_requests WHERE id = internal_id);
-  ASSERT (SELECT status = 'reserved' FROM public.equipment WHERE id = e1), 'Return preserves another reservation';
+  ASSERT (SELECT status::text = hold_status FROM public.equipment WHERE id = e1), 'Return preserves another reservation';
+  ASSERT EXISTS (SELECT 1 FROM public.reservations WHERE equipment_id = e1 AND status = 'approved');
   ASSERT (SELECT status = 'ready' FROM public.equipment WHERE id = e2), 'Return releases unassigned equipment';
   BEGIN
     PERFORM public.transition_special_loan_atomic(internal_id, actor_id, 'cancelled');
@@ -170,7 +173,9 @@ BEGIN
   INSERT INTO public.reservations (user_id, equipment_id, start_date, end_date, status)
   VALUES (borrower, e2, '2026-12-02 08:00+07', '2026-12-02 17:00+07', 'approved');
   UPDATE public.equipment SET status = 'borrowed' WHERE id = e2;
-  ALTER TYPE public.equipment_status RENAME VALUE 'reserved' TO 'special_test_fixture_reserved';
+  IF 'reserved' = ANY(enum_range(NULL::public.equipment_status)::text[]) THEN
+    ALTER TYPE public.equipment_status RENAME VALUE 'reserved' TO 'special_test_fixture_reserved';
+  END IF;
   ASSERT public.transition_special_loan_atomic(fallback_id, actor_id, 'returned');
   ASSERT (SELECT status = 'ready' FROM public.equipment WHERE id = e2);
   ASSERT (SELECT status = 'approved' FROM public.reservations WHERE equipment_id = e2);

@@ -58,6 +58,7 @@ DECLARE
     failed_id CONSTANT uuid := '63000000-0000-4000-8000-000000000003';
     conflicting_id CONSTANT uuid := '63000000-0000-4000-8000-000000000004';
     due_date CONSTANT date := (now() AT TIME ZONE 'Asia/Bangkok')::date + 2;
+    before_failure CONSTANT public.equipment_status := (SELECT status FROM public.equipment WHERE id=equipment_fail);
     checkout record;
     retry record;
 BEGIN
@@ -111,7 +112,7 @@ BEGIN
         NULL;
     END;
     ASSERT NOT EXISTS (SELECT 1 FROM public."loanRequests" WHERE id = failed_id);
-    ASSERT (SELECT status = 'ready' FROM public.equipment WHERE id = equipment_fail);
+    ASSERT (SELECT status = before_failure FROM public.equipment WHERE id = equipment_fail);
     ASSERT NOT EXISTS (SELECT 1 FROM public.staff_activity_log WHERE target_id = failed_id::text);
 END;
 $$;
