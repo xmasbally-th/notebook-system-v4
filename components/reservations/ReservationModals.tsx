@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import { AlertTriangle, Trash2, Pencil, X, Save, AlertCircle, Phone, Mail, Building, Calendar, Clock, Loader2, Copy, Check, ShieldCheck, UserCheck } from 'lucide-react'
 import type { ReservationItemData } from '@/app/admin/reservations/actions'
 import type { BookingConflictInfo } from '@/lib/domain'
@@ -18,14 +18,13 @@ interface RejectModalProps {
     onConfirm: (id: string, reason: string) => void
 }
 
-export function RejectModal({ isOpen, reservation, isProcessing, onClose, onConfirm }: RejectModalProps) {
+export function RejectModal(props: RejectModalProps) {
+    if (!props.isOpen || !props.reservation) return null
+    return <RejectForm key={props.reservation.id} {...props} reservation={props.reservation} />
+}
+
+function RejectForm({ reservation, isProcessing, onClose, onConfirm }: RejectModalProps & { reservation: ReservationItemData }) {
     const [reason, setReason] = useState('')
-
-    useEffect(() => {
-        if (isOpen) setReason('')
-    }, [isOpen])
-
-    if (!isOpen || !reservation) return null
 
     const borrowerName = reservation.profiles
         ? `${reservation.profiles.first_name || ''} ${reservation.profiles.last_name || ''}`.trim()
@@ -98,26 +97,18 @@ interface EditModalProps {
     onSave: (data: AdminReservationEdit) => void
 }
 
-export function EditModal({ isOpen, reservation, isProcessing, onClose, onSave }: EditModalProps) {
-    const [startDate, setStartDate] = useState('')
-    const [endDate, setEndDate] = useState('')
-    const [pickupTime, setPickupTime] = useState('')
-    const [returnTime, setReturnTime] = useState('')
-    const [status, setStatus] = useState<ReservationItemData['status'] | ''>('')
-    const [rejectionReason, setRejectionReason] = useState('')
+export function EditModal(props: EditModalProps) {
+    if (!props.isOpen || !props.reservation) return null
+    return <EditForm key={props.reservation.id} {...props} reservation={props.reservation} />
+}
 
-    useEffect(() => {
-        if (reservation) {
-            setStartDate(reservation.start_date ? reservation.start_date.substring(0, 10) : '')
-            setEndDate(reservation.end_date ? reservation.end_date.substring(0, 10) : '')
-            setPickupTime(reservation.pickup_time ? reservation.pickup_time.substring(0, 5) : '')
-            setReturnTime(reservation.return_time ? reservation.return_time.substring(0, 5) : '')
-            setStatus(reservation.status || '')
-            setRejectionReason(reservation.rejection_reason || '')
-        }
-    }, [reservation])
-
-    if (!isOpen || !reservation) return null
+function EditForm({ reservation, isProcessing, onClose, onSave }: EditModalProps & { reservation: ReservationItemData }) {
+    const [startDate, setStartDate] = useState(reservation.start_date?.slice(0, 10) ?? '')
+    const [endDate, setEndDate] = useState(reservation.end_date?.slice(0, 10) ?? '')
+    const [pickupTime, setPickupTime] = useState(reservation.pickup_time?.slice(0, 5) ?? '')
+    const [returnTime, setReturnTime] = useState(reservation.return_time?.slice(0, 5) ?? '')
+    const [status, setStatus] = useState<ReservationItemData['status'] | ''>(reservation.status || '')
+    const [rejectionReason, setRejectionReason] = useState(reservation.rejection_reason || '')
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault()
@@ -407,18 +398,14 @@ interface ConflictDetailModalProps {
     role?: 'user' | 'staff' | 'admin'
 }
 
-export function ConflictDetailModal({ isOpen, conflictInfo, onClose, role = 'staff' }: ConflictDetailModalProps) {
+export function ConflictDetailModal(props: ConflictDetailModalProps) {
+    if (!props.isOpen || !props.conflictInfo) return null
+    return <ConflictDetails key={props.role} {...props} conflictInfo={props.conflictInfo} />
+}
+
+function ConflictDetails({ conflictInfo, onClose, role = 'staff' }: ConflictDetailModalProps & { conflictInfo: BookingConflictInfo }) {
     const [activeTab, setActiveTab] = useState<'user' | 'staff' | 'admin'>(role)
     const [copied, setCopied] = useState(false)
-
-    useEffect(() => {
-        if (isOpen) {
-            setActiveTab(role)
-            setCopied(false)
-        }
-    }, [isOpen, role])
-
-    if (!isOpen || !conflictInfo) return null
 
     const currentMessage = conflictInfo.messagesByRole?.[activeTab] || conflictInfo.formattedMessage || 'ตรวจพบข้อขัดแย้งกับคิวในระบบ'
 

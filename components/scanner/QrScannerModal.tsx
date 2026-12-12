@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useRef, useState, useId } from 'react'
+import React, { useEffect, useEffectEvent, useRef, useState, useId } from 'react'
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode'
 import { X, Camera, Keyboard, AlertCircle, RefreshCw, Volume2, VolumeX, Zap, ZapOff, CheckCircle2, Loader2, Smartphone, Sparkles } from 'lucide-react'
 
@@ -71,11 +71,7 @@ export default function QrScannerModal({
         if (!isOpen || activeTab !== 'camera') return
 
         const elem = document.getElementById(containerId)
-        if (!elem) {
-            // Wait for DOM
-            setTimeout(startScanner, 100)
-            return
-        }
+        if (!elem) return
 
         setErrorMsg(null)
         setIsStarting(true)
@@ -122,7 +118,7 @@ export default function QrScannerModal({
             }
 
             const onScanCallback = (decodedText: string) => {
-                if (isStoppingRef.current) return
+                if (scannerRef.current !== html5QrCode || isStoppingRef.current) return
                 isStoppingRef.current = true
 
                 // 1. Instant sound & tactile haptic feedback
@@ -202,6 +198,11 @@ export default function QrScannerModal({
                 }
             }
 
+            if (scannerRef.current !== html5QrCode) {
+                if (html5QrCode.isScanning) await html5QrCode.stop()
+                return
+            }
+
             // Detect Torch (Flashlight) capability on mobile
             try {
                 const capabilities = html5QrCode.getRunningTrackCameraCapabilities()
@@ -239,44 +240,42 @@ export default function QrScannerModal({
     }
 
     const stopScanner = async () => {
-        if (scannerRef.current) {
+        const scanner = scannerRef.current
+        scannerRef.current = null
+        if (scanner) {
             try {
                 if (isTorchOn) {
                     try {
-                        const cap = scannerRef.current.getRunningTrackCameraCapabilities()
+                        const cap = scanner.getRunningTrackCameraCapabilities()
                         await cap.torchFeature()?.apply(false)
                     } catch {}
                     setIsTorchOn(false)
                 }
-                if (scannerRef.current.isScanning) {
-                    await scannerRef.current.stop()
+                if (scanner.isScanning) {
+                    await scanner.stop()
                 }
-                scannerRef.current.clear()
+                scanner.clear()
             } catch (err) {
                 console.error('[QrScanner] Stop error:', err)
             }
-            scannerRef.current = null
         }
         setHasTorch(false)
         setIsTorchOn(false)
         isStoppingRef.current = false
     }
 
-    useEffect(() => {
-        if (isOpen) {
-            setIsProcessing(false)
-            setScannedCode(null)
-            isStoppingRef.current = false
-            if (activeTab === 'camera') {
-                startScanner()
-            }
-        } else {
-            stopScanner()
-        }
+    const openCamera = useEffectEvent(() => {
+        setIsProcessing(false)
+        setScannedCode(null)
+        isStoppingRef.current = false
+        if (activeTab === 'camera') void startScanner()
+    })
+    const releaseCamera = useEffectEvent(() => { void stopScanner() })
 
-        return () => {
-            stopScanner()
-        }
+    useEffect(() => {
+        if (!isOpen) return
+        openCamera()
+        return () => releaseCamera()
     }, [isOpen, activeTab])
 
     const handleClose = () => {

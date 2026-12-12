@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import React, { useState, useEffect, useRef } from 'react'
 import { Send, Users, User, AlertCircle, CheckCircle2, Loader2, Plus, X, Search, Link } from 'lucide-react'
 
@@ -296,7 +297,7 @@ export default function ManualNotificationSender() {
                                                 >
                                                     <div className="w-8 h-8 rounded-full bg-gray-200 flex-shrink-0 overflow-hidden flex items-center justify-center">
                                                         {u.avatar_url ? (
-                                                            <img src={u.avatar_url} alt="" className="w-full h-full object-cover" />
+                                                            <AppImage width={40} height={40} src={u.avatar_url} alt="" className="w-full h-full object-cover" />
                                                         ) : (
                                                             <User className="w-4 h-4 text-gray-500" />
                                                         )}
@@ -326,7 +327,7 @@ export default function ManualNotificationSender() {
                                         <div className="flex items-center gap-2 min-w-0">
                                             <div className="w-6 h-6 rounded-full bg-gray-200 flex-shrink-0 overflow-hidden flex items-center justify-center">
                                                 {user.avatar_url ? (
-                                                    <img src={user.avatar_url} alt="" className="w-full h-full object-cover" />
+                                                    <AppImage width={40} height={40} src={user.avatar_url} alt="" className="w-full h-full object-cover" />
                                                 ) : (
                                                     <User className="w-3 h-3 text-gray-500" />
                                                 )}

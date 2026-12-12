@@ -34,13 +34,14 @@ const statusConfig: Record<Status, { label: string; color: string; icon: React.R
 export default function ProfilePage() {
     const queryClient = useQueryClient()
     const [session, setSession] = useState<any>(null)
-    const [isEditing, setIsEditing] = useState(false)
+    const [editing, setEditing] = useState(false)
     const [isSubmitting, setIsSubmitting] = useState(false)
     const [successMessage, setSuccessMessage] = useState('')
     const [returnPath, setReturnPath] = useState<string | null>(null)
 
     const { data: profile, isLoading: profileLoading, error: profileError, refetch } = useProfile(session?.user?.id)
     const borrowerTypeProfile: BorrowerTypeProfile | undefined = profile ?? undefined
+    const isEditing = editing || Boolean(profile && !profile.user_id)
     const pendingBorrowerType = borrowerTypeProfile?.pending_user_type
 
     useEffect(() => {
@@ -49,14 +50,16 @@ export default function ProfilePage() {
         return () => clearInterval(timer)
     }, [pendingBorrowerType, isEditing, refetch])
 
-    const [formData, setFormData] = useState({
-        title: '',
-        first_name: '',
-        last_name: '',
-        phone_number: '',
-        user_id: '',
-        department_id: '',
-    })
+    const saved = {
+        title: profile?.title || '',
+        first_name: profile?.first_name || '',
+        last_name: profile?.last_name || '',
+        phone_number: profile?.phone_number || '',
+        user_id: profile?.user_id || '',
+        department_id: profile?.department_id || '',
+    }
+    const [draft, setFormData] = useState<typeof saved | null>(null)
+    const formData = draft ?? saved
 
     // Fetch departments using direct fetch
     const { data: departments } = useQuery({
@@ -89,23 +92,6 @@ export default function ProfilePage() {
         }
     }, [])
 
-    useEffect(() => {
-        if (profile) {
-            setFormData({
-                title: profile.title || '',
-                first_name: profile.first_name || '',
-                last_name: profile.last_name || '',
-                phone_number: profile.phone_number || '',
-                user_id: profile.user_id || '',
-                department_id: profile.department_id || '',
-            })
-            // Force edit mode if user_id is missing
-            if (!profile.user_id) {
-                setIsEditing(true)
-            }
-        }
-    }, [profile])
-
     const getDepartmentName = (departmentId: string) => {
         if (!departments || !departmentId) return '-'
         const dept = departments.find((d: any) => d.id === departmentId)
@@ -113,18 +99,8 @@ export default function ProfilePage() {
     }
 
     const handleCancel = () => {
-        // Reset form to original profile data
-        if (profile) {
-            setFormData({
-                title: profile.title || '',
-                first_name: profile.first_name || '',
-                last_name: profile.last_name || '',
-                phone_number: profile.phone_number || '',
-                user_id: profile.user_id || '',
-                department_id: profile.department_id || '',
-            })
-        }
-        setIsEditing(false)
+        setFormData(null)
+        setEditing(false)
     }
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -166,7 +142,7 @@ export default function ProfilePage() {
             // Invalidate and refetch profile data
             queryClient.invalidateQueries({ queryKey: ['profile', session.user.id] })
             setSuccessMessage('บันทึกข้อมูลเรียบร้อยแล้ว')
-            setIsEditing(false)
+            handleCancel()
 
             // Clear success message after 3 seconds
             setTimeout(() => setSuccessMessage(''), 3000)
@@ -460,7 +436,7 @@ export default function ProfilePage() {
 
                                 {/* Edit Button */}
                                 <button
-                                    onClick={() => setIsEditing(true)}
+                                    onClick={() => setEditing(true)}
                                     className="w-full px-4 py-3 bg-blue-600 dark:bg-blue-700 text-white rounded-xl font-medium hover:bg-blue-700 dark:hover:bg-blue-800 transition-colors flex items-center justify-center gap-2"
                                 >
                                     <Edit3 className="w-4 h-4" />

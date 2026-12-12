@@ -17,7 +17,9 @@ const STAFF_ROUTES = ['/staff']
 export async function middleware(request: NextRequest) {
     const { pathname } = request.nextUrl
     // These scheduler routes check their own bearer tokens and do not use browser sessions.
-    if (pathname === '/api/internal/notification-outbox' || pathname === '/api/cron/daily-tasks') return NextResponse.next()
+    if (['/api/internal/notification-outbox', '/api/cron/daily-tasks', '/api/cron/notification-outbox'].includes(pathname)) {
+        return NextResponse.next()
+    }
     let response = NextResponse.next({ request })
     const withAuthCookies = (result: NextResponse) => {
         response.cookies.getAll().forEach(cookie => result.cookies.set(cookie))
@@ -156,4 +158,3 @@ export const config = {
         '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
     ],
 }
-

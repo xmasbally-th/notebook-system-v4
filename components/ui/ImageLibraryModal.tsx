@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import { useState, useMemo } from 'react'
 import { X, Search, ImageIcon, Check, Loader2, Filter } from 'lucide-react'
 import { useEquipmentImages, EquipmentImageItem } from '@/hooks/useEquipmentImages'
@@ -168,7 +169,7 @@ export default function ImageLibraryModal({
                                             ${isDisabled ? 'opacity-50 cursor-not-allowed' : ''}
                                         `}
                                     >
-                                        <img
+                                        <AppImage width={240} height={240}
                                             src={item.imageUrl}
                                             alt={item.equipmentName}
                                             className="w-full h-full object-cover"

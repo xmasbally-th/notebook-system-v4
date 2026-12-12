@@ -39,6 +39,7 @@ DECLARE
     admin_id constant uuid := 'a1200000-0000-4000-8000-000000000003';
     rejected_id constant uuid := 'a1200000-0000-4000-8000-000000000023';
     approved_id constant uuid := 'a1200000-0000-4000-8000-000000000024';
+    original_status constant text := (SELECT status::text FROM public.equipment WHERE equipment_number='QR-APPROVAL-2');
     failed_constraint text;
 BEGIN
     ASSERT NOT has_function_privilege('anon', 'public.approve_staff_loan_with_audit(uuid)', 'EXECUTE');
@@ -62,6 +63,28 @@ BEGIN
     END;
     ASSERT NOT EXISTS (SELECT FROM public.staff_activity_log WHERE target_id = first_loan::text);
     ASSERT (SELECT status = 'pending' FROM public."loanRequests" WHERE id = first_loan);
+    RESET ROLE;
+    UPDATE public.equipment SET status='maintenance' WHERE equipment_number='QR-APPROVAL-4';
+    SET LOCAL ROLE authenticated;
+    BEGIN
+        PERFORM public.decide_pending_loans(ARRAY[approved_id], 'approved', 'admin');
+        RAISE ASSERT_FAILURE USING MESSAGE = 'An item in maintenance must stay unavailable';
+    EXCEPTION WHEN SQLSTATE 'PT409' THEN
+        NULL;
+    END;
+    PERFORM set_config('request.jwt.claim.sub', staff_id::text, true);
+    BEGIN
+        PERFORM public.approve_staff_loan_with_audit(approved_id);
+        RAISE ASSERT_FAILURE USING MESSAGE = 'Staff must not hand out equipment in maintenance';
+    EXCEPTION WHEN SQLSTATE 'PT409' THEN
+        NULL;
+    END;
+    ASSERT (SELECT status='pending' AND approved_by IS NULL FROM public."loanRequests" WHERE id=approved_id);
+    ASSERT NOT EXISTS (SELECT FROM public.staff_activity_log WHERE target_id=approved_id::text);
+    PERFORM set_config('request.jwt.claim.sub', admin_id::text, true);
+    RESET ROLE;
+    UPDATE public.equipment SET status=DEFAULT WHERE equipment_number='QR-APPROVAL-4';
+    SET LOCAL ROLE authenticated;
     ASSERT (SELECT count(*) = 1 FROM public.decide_pending_loans(ARRAY[approved_id, approved_id], 'approved', 'admin'));
     ASSERT (SELECT array_agg(loan_id) = ARRAY[rejected_id]
         FROM public.decide_pending_loans(ARRAY[approved_id, rejected_id], 'rejected', 'admin', '  needs repair  '));
@@ -110,7 +133,7 @@ BEGIN
             FROM public."loanRequests" l JOIN public.equipment e ON e.id=l.equipment_id WHERE l.id=first_loan);
     ASSERT (SELECT count(*)=1 FROM public.staff_activity_log a JOIN public."loanRequests" l ON l.id::text=a.target_id
             WHERE l.id=first_loan AND a.action_type='approve_loan' AND a.staff_id=l.approved_by AND a.target_user_id=borrower_id);
-    ASSERT (SELECT l.status='pending' AND l.approved_by IS NULL AND e.status='ready'
+    ASSERT (SELECT l.status='pending' AND l.approved_by IS NULL AND e.status::text=original_status
             FROM public."loanRequests" l JOIN public.equipment e ON e.id=l.equipment_id WHERE l.id=declined_audit);
     ASSERT NOT EXISTS (SELECT FROM public.staff_activity_log WHERE target_id=declined_audit::text);
 END;

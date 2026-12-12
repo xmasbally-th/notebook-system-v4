@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import React, { useRef, useState } from 'react'
 import { X, Printer, Download, Loader2 } from 'lucide-react'
 import { SpecialLoan } from '@/lib/specialLoans'
@@ -263,7 +264,7 @@ export default function SpecialLoanPrint({ loan, onClose, logoUrl, organizationN
                             <div className="header">
                                 <div className="header-logo">
                                     {logoUrl && (
-                                        <img src={logoUrl} alt="Logo" />
+                                        <AppImage width={128} height={128} loading="eager" unoptimized src={logoUrl} alt="Logo" />
                                     )}
                                 </div>
                                 <div className="header-content">

@@ -50,6 +50,7 @@ async function equipmentPage(profile, search = {}) {
         '@/lib/borrower-type': borrowerTypes,
         '@/lib/counter-session': { verifyCounterToken: (token, id) => token === 'fixture-qr' && equipmentId === id },
         'next/link': Link,
+        '@/components/ui/AppImage': props => createElement('img', props),
         './loan-form': mockForm('loan'),
         './reservation-form': mockForm('reservation'),
         './borrow-tabs': ({ loanForm, reservationForm }) => createElement(Fragment, null, loanForm, reservationForm),

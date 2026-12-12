@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase/client'
 import AdminPageHeader from '@/components/admin/AdminPageHeader'
 import { useDuplicateCheck } from '@/hooks/useDuplicateCheck'
@@ -24,10 +25,16 @@ type Department = {
 }
 
 export default function DepartmentsPage() {
-    const [departments, setDepartments] = useState<Department[]>([])
-    const [isLoading, setIsLoading] = useState(true)
     const [isSaving, setIsSaving] = useState(false)
-    const [error, setError] = useState<string | null>(null)
+    const { data: departments = [], isLoading, error, refetch } = useQuery({
+        queryKey: ['admin', 'departments'],
+        queryFn: async ({ signal }): Promise<Department[]> => {
+            const result = await supabase.from('departments')
+                .select('id,name,code,is_active').order('name').abortSignal(signal)
+            if (result.error) throw result.error
+            return result.data ?? []
+        },
+    })
 
     // Form State
     const [isAdding, setIsAdding] = useState(false)
@@ -44,26 +51,6 @@ export default function DepartmentsPage() {
         table: 'departments',
         column: 'name'
     })
-
-    const fetchDepartments = async () => {
-        setIsLoading(true)
-        const { data, error } = await (supabase as any)
-            .from('departments')
-            .select('*')
-            .order('name')
-
-        if (error) {
-            console.error('Error fetching departments:', error)
-            setError(error.message)
-        } else {
-            setDepartments(data || [])
-        }
-        setIsLoading(false)
-    }
-
-    useEffect(() => {
-        fetchDepartments()
-    }, [])
 
     const handleAddDepartment = async () => {
         if (!newDeptName.trim()) return
@@ -85,7 +72,7 @@ export default function DepartmentsPage() {
             setNewDeptCode('')
             setIsAdding(false)
             resetNameCheck()
-            fetchDepartments()
+            await refetch()
         }
         setIsSaving(false)
     }
@@ -99,9 +86,7 @@ export default function DepartmentsPage() {
         if (error) {
             alert('Failed to update status')
         } else {
-            setDepartments(prev =>
-                prev.map(d => d.id === id ? { ...d, is_active: !currentStatus } : d)
-            )
+            await refetch()
         }
     }
 
@@ -116,7 +101,7 @@ export default function DepartmentsPage() {
         if (error) {
             alert(`ไม่สามารถลบได้: ${error.message}`)
         } else {
-            setDepartments(prev => prev.filter(d => d.id !== id))
+            await refetch()
         }
     }
 
@@ -126,6 +111,7 @@ export default function DepartmentsPage() {
     return (
         <>
             <AdminPageHeader title="จัดการหน่วยงาน" subtitle="เพิ่ม แก้ไข หรือลบหน่วยงาน/ภาควิชา"/>
+            {error && <p role="alert">{error.message}</p>}
             {/* Stats */}
             <div className="grid grid-cols-2 gap-4 mb-6 max-w-md">
                 <div className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm">

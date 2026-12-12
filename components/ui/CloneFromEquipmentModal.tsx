@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import { useState, useMemo } from 'react'
 import { X, Search, Copy, Check, Loader2, ChevronDown } from 'lucide-react'
 import { useEquipmentWithImages } from '@/hooks/useEquipmentImages'
@@ -191,7 +192,7 @@ export default function CloneFromEquipmentModal({
                                                         </p>
                                                     </div>
                                                     {eq.images[0] && (
-                                                        <img
+                                                        <AppImage width={40} height={40}
                                                             src={eq.images[0]}
                                                             alt=""
                                                             className="w-10 h-10 rounded object-cover flex-shrink-0 ml-2"
@@ -240,7 +241,7 @@ export default function CloneFromEquipmentModal({
                                                 ${isDisabled ? 'opacity-50 cursor-not-allowed' : ''}
                                             `}
                                         >
-                                            <img
+                                            <AppImage width={200} height={200}
                                                 src={imageUrl}
                                                 alt={`Image ${index + 1}`}
                                                 className="w-full h-full object-cover"

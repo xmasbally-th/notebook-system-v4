@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import React from 'react'
 import {
     FileText,
@@ -51,7 +52,7 @@ export default function DocumentsTab({
                     <div className="flex flex-col items-center p-6 bg-gray-50 rounded-xl border-2 border-dashed border-gray-200">
                         {logoUrl ? (
                             <div className="relative group">
-                                <img
+                                <AppImage width={200} height={200}
                                     src={logoUrl}
                                     alt="Document Logo"
                                     className="max-w-[200px] max-h-[200px] object-contain rounded-lg shadow-sm"

@@ -1,3 +1,4 @@
+import { scheduleOutboxDelivery } from '@/lib/cron/outbox'
 import { refreshLoans } from './refresh'
 import { requireStaff } from '@/lib/auth-guard'
 import { createAdminClient } from '@/lib/supabase/server'
@@ -36,6 +37,7 @@ export async function recordReturn(source: 'staff' | 'admin', input: unknown) {
             return failure('เกิดข้อผิดพลาดในการดำเนินการ')
         }
 
+        if (loan.applied) scheduleOutboxDelivery()
         refreshLoans()
         return { success: true, applied: loan.applied, condition: loan.return_condition } as const
     } catch {

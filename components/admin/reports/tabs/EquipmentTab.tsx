@@ -536,12 +536,12 @@ export default function EquipmentTab({ data, isLoading, dateRange: parentDateRan
     }, [parentDateRange])
 
     // Set of equipment IDs currently borrowed (from active loans)
-    const borrowedIds = data?.borrowedEquipmentIds ?? new Set<string>()
+    const borrowedIds = data?.borrowedEquipmentIds
 
     // Compute effective status: cross-reference DB status with active loans
     const getEffectiveStatus = useCallback((eq: { id: string; status: string }) => {
-        if (borrowedIds.has(eq.id)) return 'borrowed'
-        if (eq.status === 'borrowed' && !borrowedIds.has(eq.id)) return 'ready'
+        if (borrowedIds?.has(eq.id)) return 'borrowed'
+        if (eq.status === 'borrowed' && !borrowedIds?.has(eq.id)) return 'ready'
         return eq.status
     }, [borrowedIds])
 

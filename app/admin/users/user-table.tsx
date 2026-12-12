@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import { useState, useEffect, useMemo, startTransition } from 'react'
 import {
     Check,
@@ -604,7 +605,7 @@ export default function UserTable({
                                             <div className="flex items-center gap-3">
                                                 <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center text-blue-600 font-semibold text-sm overflow-hidden relative">
                                                     {user.avatar_url ? (
-                                                        <img
+                                                        <AppImage width={48} height={48}
                                                             src={user.avatar_url}
                                                             alt={`${user.first_name}`}
                                                             className="w-full h-full object-cover"
@@ -793,7 +794,7 @@ export default function UserTable({
 
                                     <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center text-blue-600 font-semibold flex-shrink-0 overflow-hidden relative">
                                         {user.avatar_url ? (
-                                            <img
+                                            <AppImage width={80} height={80}
                                                 src={user.avatar_url}
                                                 alt={`${user.first_name}`}
                                                 className="w-full h-full object-cover"

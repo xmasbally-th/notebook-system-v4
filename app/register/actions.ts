@@ -10,10 +10,7 @@ import { BORROWER_TYPE_LABELS, isBorrowerType, type BorrowerType } from '@/lib/b
 // Verify Cloudflare Turnstile Token
 async function verifyTurnstileToken(token: string) {
     const secretKey = process.env.TURNSTILE_SECRET_KEY
-    if (!secretKey) {
-        console.warn('TURNSTILE_SECRET_KEY is not set, skipping verification.')
-        return true // Fail open if key is missing (dev mode safety)
-    }
+    if (!secretKey?.trim() || !token?.trim()) return false
 
     const ip = (await headers()).get('x-forwarded-for') || '127.0.0.1'
     const formData = new FormData()
@@ -28,7 +25,7 @@ async function verifyTurnstileToken(token: string) {
         })
 
         const outcome = await result.json()
-        return outcome.success
+        return result.ok && outcome.success === true
     } catch (e) {
         console.error('Turnstile verification failed:', e)
         return false
@@ -59,10 +56,10 @@ export async function completeRegistrationAction(
     prevState: RegistrationState,
     formData: FormData
 ): Promise<RegistrationState> {
-    const turnstileToken = formData.get('cf-turnstile-response') as string
+    const turnstileToken = formData.get('cf-turnstile-response')
 
     // 1. Verify Turnstile
-    const isHuman = await verifyTurnstileToken(turnstileToken)
+    const isHuman = typeof turnstileToken === 'string' && await verifyTurnstileToken(turnstileToken)
     if (!isHuman) {
         return { error: 'กรุณายืนยันตัวตนผ่านระบบความปลอดภัย (Security Check Failed)' }
     }

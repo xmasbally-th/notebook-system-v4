@@ -24,6 +24,7 @@ function actionFixture(file, userType, status = 'approved') {
     const imports = {
         '@/lib/supabase/server': { createClient: async () => client },
         '@/lib/app-url': {},
+        '@/lib/cron/outbox': {},
         '@/lib/notifications': {},
         '@/lib/serverNotify': {},
         'next/cache': {},

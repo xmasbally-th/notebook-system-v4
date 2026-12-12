@@ -28,26 +28,15 @@ export default function EquipmentListWithFilters({ equipmentTypes }: EquipmentLi
     const router = useRouter()
 
     // State
-    const [searchTerm, setSearchTerm] = useState('')
-    const [debouncedSearch, setDebouncedSearch] = useState('')
-    const [selectedTypeId, setSelectedTypeId] = useState<string | null>(null)
-    const [selectedStatus, setSelectedStatus] = useState<string>('all')
+    const [searchTerm, setSearchTerm] = useState(() => searchParams.get('search') ?? '')
+    const [debouncedSearch, setDebouncedSearch] = useState(searchTerm)
+    const [selectedTypeId, setSelectedTypeId] = useState(() => {
+        const type = searchParams.get('type')
+        return type && type !== 'all' ? type : null
+    })
+    const [selectedStatus, setSelectedStatus] = useState(() => searchParams.get('status') || 'all')
     const [currentPage, setCurrentPage] = useState(1)
     const [pageSize, setPageSize] = useState(10)
-
-    // Sync state with URL params on mount
-    useEffect(() => {
-        const typeParam = searchParams.get('type')
-        const searchParam = searchParams.get('search')
-        const statusParam = searchParams.get('status')
-
-        if (typeParam && typeParam !== 'all') setSelectedTypeId(typeParam)
-        if (searchParam) {
-            setSearchTerm(searchParam)
-            setDebouncedSearch(searchParam)
-        }
-        if (statusParam) setSelectedStatus(statusParam)
-    }, []) // Run only once on mount
 
     // Debounce search
     useEffect(() => {

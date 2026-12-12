@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import React, { useState } from 'react'
 import {
     Clock, CheckCircle, XCircle, Package, User,
@@ -70,7 +71,7 @@ export default function ReservationItem({
                     {/* Thumbnail Image */}
                     <div className="w-14 h-14 bg-gray-100 rounded-xl flex items-center justify-center overflow-hidden flex-shrink-0 border border-gray-200 shadow-xs">
                         {firstImage && !imgError ? (
-                            <img
+                            <AppImage width={80} height={80}
                                 src={firstImage}
                                 alt={reservation.equipment?.name || 'Equipment'}
                                 className="w-full h-full object-cover"

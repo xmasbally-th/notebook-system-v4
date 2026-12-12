@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import { useState, useRef, useCallback } from 'react'
 import { Upload, X, ImageIcon, Loader2, FolderOpen, Copy } from 'lucide-react'
 import { uploadEquipmentImage, deleteEquipmentImage } from '@/lib/uploadImage'
@@ -212,7 +213,7 @@ export default function ImageUpload({
                             key={url}
                             className="relative aspect-square group rounded-lg overflow-hidden border border-gray-200 bg-gray-100"
                         >
-                            <img
+                            <AppImage width={240} height={240}
                                 src={url}
                                 alt={`Equipment image ${index + 1}`}
                                 className="w-full h-full object-cover"

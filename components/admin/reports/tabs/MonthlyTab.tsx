@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useEffect, useDeferredValue } from 'react'
+import { useState, useMemo, useDeferredValue } from 'react'
 import dynamic from 'next/dynamic'
 import { ReportData } from '@/hooks/useReportData'
 import { exportToCSV, getStatusLabel, getStatusColor } from '@/lib/reports'
@@ -39,13 +39,6 @@ export default function MonthlyTab({ data, isLoading, dateRange, loadForPrint, p
     const [currentPage, setCurrentPage] = useState(1)
     const ITEMS_PER_PAGE = 10
 
-    // Auto-select latest month when data loads
-    useEffect(() => {
-        if (data?.monthlyStats && data.monthlyStats.length > 0 && !selectedMonthKey) {
-            setSelectedMonthKey(data.monthlyStats[data.monthlyStats.length - 1].monthKey)
-        }
-    }, [data?.monthlyStats, selectedMonthKey])
-
     // Find current selected month stats
     const selectedMonthData = useMemo(() => {
         if (!data?.monthlyStats || data.monthlyStats.length === 0) return undefined
@@ -65,11 +58,6 @@ export default function MonthlyTab({ data, isLoading, dateRange, loadForPrint, p
             (item.type === 'loan' ? 'ยืม คืน' : 'จอง').includes(query)
         )
     }, [selectedMonthData?.details, deferredSearchQuery])
-
-    // Reset page when month or search query changes
-    useEffect(() => {
-        setCurrentPage(1)
-    }, [selectedMonthKey, deferredSearchQuery])
 
     const exportMonthlyCSV = () => {
         if (!data?.monthlyStats) return
@@ -197,8 +185,8 @@ export default function MonthlyTab({ data, isLoading, dateRange, loadForPrint, p
                             </button>
                         )}
                         <select
-                            value={selectedMonthKey}
-                            onChange={(e) => setSelectedMonthKey(e.target.value)}
+                            value={selectedMonthData?.monthKey ?? ''}
+                            onChange={(e) => { setSelectedMonthKey(e.target.value); setCurrentPage(1) }}
                             className="bg-white border border-gray-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-sm cursor-pointer"
                         >
                             {!data?.monthlyStats || data.monthlyStats.length === 0 ? (
@@ -377,7 +365,7 @@ export default function MonthlyTab({ data, isLoading, dateRange, loadForPrint, p
                                         type="text"
                                         placeholder="ค้นหาชื่อ, สาขาวิชา, อุปกรณ์..."
                                         value={searchQuery}
-                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1) }}
                                         className="pl-9 pr-4 py-1.5 w-full bg-white border border-gray-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500 placeholder-gray-400 font-medium"
                                     />
                                 </div>

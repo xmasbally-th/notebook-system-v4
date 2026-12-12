@@ -18,6 +18,8 @@ function load(path, imports, env = {}) {
     const exports = {}
     const fixtureRequire = name => {
         if (Object.hasOwn(imports, name)) return imports[name]
+        if (name === '@/lib/cron/authorize') return load('lib/cron/authorize.ts', imports, env)
+        if (name === '@/lib/cron/outbox') return load('lib/cron/outbox.ts', imports, env)
         if (name === './refresh') return load('lib/loans/refresh.ts', imports, env)
         if (name === '@/lib/qr-scan-resolver') return load('lib/qr-scan-resolver.ts', imports, env)
         if (name === '@/lib/app-url') return load('lib/app-url.ts', imports, env)
@@ -179,6 +181,7 @@ test('staff return tells a retry the stored condition and that the return was al
     const staffActions = load('app/staff/returns/actions.ts', {
         '@/lib/auth-guard': { requireStaff: async () => ({ user: { id: 'fixture-staff' }, profile: { role: 'staff' } }) },
         '@/lib/staff-return-lookup': {},
+        '@/lib/cron/outbox': { scheduleOutboxDelivery: () => assert.fail('Retry queued a second delivery') },
         'next/cache': { revalidatePath: () => {} },
         '@/lib/supabase/server': { createAdminClient: () => ({ rpc: (_, args) => ({ single: () => ({
             overrideTypes: async () => {
@@ -343,4 +346,44 @@ test('confirmed notification insert rejection restores the previous reminder sta
     assert.equal(retry.overdue.actionTaken, 1)
     assert.equal(fixture.current.get(loan.id).last_reminder_at, now)
     assert.equal(fixture.notifications.length, 1)
+})
+
+test('Vercel GET and internal POST use separate credentials and do not dispatch HEAD', async () => {
+    let calls = 0
+    const imports = {
+        'next/server': {},
+        '@/lib/notificationOutbox': { drainNotificationOutbox: async () => ({ unsettled: 0, claimed: ++calls }) },
+    }
+    const env = { CRON_SECRET: cronSecret, NOTIFICATION_OUTBOX_SECRET: outboxSecret }
+    for (const [path, method, expected, wrong] of [
+        ['cron', 'GET', cronSecret, outboxSecret],
+        ['internal', 'POST', outboxSecret, cronSecret],
+    ]) {
+        const file = 'app/api/' + path + '/notification-outbox/route.ts'
+        const route = load(file, imports, env)
+        assert.equal((await load(file, imports)[method](request(method, expected))).status, 503)
+        assert.equal((await route[method](request(method, wrong))).status, 401)
+        assert.equal((await route[method](request(method, expected))).status, 200)
+        if (method === 'GET') assert.equal(route.HEAD().status, 405)
+    }
+    assert.equal(calls, 2)
+})
+
+test('delivery runs after the Vercel response and scheduler failures leave the transaction successful', async () => {
+    let work
+    let calls = 0
+    const imports = {
+        'next/server': { after: fn => { work = fn } },
+        '@/lib/notificationOutbox': { drainNotificationOutbox: async () => { calls++; throw Error('offline') } },
+    }
+    const file = 'lib/cron/outbox.ts'
+    load(file, imports).scheduleOutboxDelivery()
+    assert.equal(work, undefined)
+    const queue = load(file, imports, { VERCEL: '1' })
+    queue.scheduleOutboxDelivery()
+    assert.equal(calls, 0)
+    await work()
+    assert.equal(calls, 1)
+    imports['next/server'].after = () => { throw Error('unavailable') }
+    assert.doesNotThrow(() => queue.scheduleOutboxDelivery())
 })

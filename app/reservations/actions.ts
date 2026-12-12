@@ -1,5 +1,6 @@
 'use server'
 
+import { scheduleOutboxDelivery } from '@/lib/cron/outbox'
 import { getAppUrl } from '@/lib/app-url'
 import { createAdminClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
@@ -184,6 +185,7 @@ export async function convertReservationToLoanAction(
             return { success: false, error: 'ไม่สามารถสร้างคำขอยืมได้' }
         }
 
+        if (pickup.applied) scheduleOutboxDelivery()
         revalidatePath('/my-reservations')
         revalidatePath('/my-loans')
         revalidatePath('/staff/reservations')

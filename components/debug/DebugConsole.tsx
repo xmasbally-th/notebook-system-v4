@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 
 /**
  * DebugConsole component ใช้โหลด Eruda สำหรับ debug บนมือถือ
@@ -8,8 +8,6 @@ import { useEffect, useState } from 'react';
  * หรือเมื่อมี ?debug=true ใน URL
  */
 export default function DebugConsole() {
-    const [isEnabled, setIsEnabled] = useState(false);
-
     useEffect(() => {
         // ตรวจสอบว่าอยู่ใน development mode หรือมี ?debug=true ใน URL
         const urlParams = new URLSearchParams(window.location.search);
@@ -17,8 +15,6 @@ export default function DebugConsole() {
         const isDev = process.env.NODE_ENV === 'development';
 
         if (isDev || debugParam === 'true') {
-            setIsEnabled(true);
-
             // โหลด Eruda จาก CDN
             const script = document.createElement('script');
             script.src = 'https://cdn.jsdelivr.net/npm/eruda';

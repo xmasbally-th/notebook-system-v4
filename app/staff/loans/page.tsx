@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { getSupabaseCredentials } from '@/lib/supabase-helpers'
 import { useState, useMemo } from 'react'
@@ -480,7 +481,7 @@ export default function StaffLoansPage() {
                                                     <div className="flex items-center gap-3">
                                                         <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center overflow-hidden">
                                                             {request.equipment?.images?.[0] ? (
-                                                                <img src={request.equipment.images[0]} alt="" className="w-10 h-10 object-cover" />
+                                                                <AppImage width={40} height={40} src={request.equipment.images[0]} alt="" className="w-10 h-10 object-cover" />
                                                             ) : (
                                                                 <Package className="w-5 h-5 text-gray-400" />
                                                             )}

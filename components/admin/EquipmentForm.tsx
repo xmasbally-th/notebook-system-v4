@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query'
 import { Database } from '@/supabase/types'
@@ -36,27 +36,10 @@ const STATUS_OPTIONS = [
     { value: 'retired', label: 'เลิกใช้งาน', color: 'bg-gray-100 text-gray-600' },
 ]
 
-export default function EquipmentForm({ initialData, isEditing = false, cloneFromId }: EquipmentFormProps) {
-    const router = useRouter()
-    const queryClient = useQueryClient()
-    const [error, setError] = useState<string | null>(null)
-    const [availabilitySaved, setAvailabilitySaved] = useState(false)
-    const [observedAvailability, setObservedAvailability] = useState(() => ({
-        status: initialData?.status ?? null,
-        isActive: initialData?.is_active ?? null,
-    }))
-    const [isCloning, setIsCloning] = useState(!!cloneFromId)
-    const equipmentNumberRef = useRef<HTMLInputElement>(null)
-
-    // Fetch equipment types using fixed hook
-    const { data: equipmentTypesData } = useEquipmentTypes()
-    // Filter active types only
-    const equipmentTypes = Array.isArray(equipmentTypesData)
-        ? equipmentTypesData.filter((t: EquipmentType) => t.is_active)
-        : []
-
+export default function EquipmentForm(props: EquipmentFormProps) {
+    const { cloneFromId } = props
     // Fetch equipment to clone
-    const { data: cloneData } = useQuery({
+    const { data: cloneData, isLoading } = useQuery({
         queryKey: ['equipment-clone', cloneFromId],
         enabled: !!cloneFromId,
         queryFn: async () => {
@@ -78,6 +61,28 @@ export default function EquipmentForm({ initialData, isEditing = false, cloneFro
             return data[0] || null
         }
     })
+
+    if (isLoading) return <Loader2 aria-label="กำลังโหลดข้อมูลอุปกรณ์" className="animate-spin" />
+    const initialData = cloneData ? { ...cloneData, equipment_number: '' } : props.initialData
+    return <EquipmentEditor key={cloneFromId ?? initialData?.id} {...props} initialData={initialData} />
+}
+
+function EquipmentEditor({ initialData, isEditing = false, cloneFromId }: EquipmentFormProps) {
+    const router = useRouter()
+    const queryClient = useQueryClient()
+    const [error, setError] = useState<string | null>(null)
+    const [availabilitySaved, setAvailabilitySaved] = useState(false)
+    const [observedAvailability, setObservedAvailability] = useState(() => ({
+        status: initialData?.status ?? null,
+        isActive: initialData?.is_active ?? null,
+    }))
+
+    // Fetch equipment types using fixed hook
+    const { data: equipmentTypesData } = useEquipmentTypes()
+    // Filter active types only
+    const equipmentTypes = Array.isArray(equipmentTypesData)
+        ? equipmentTypesData.filter((t: EquipmentType) => t.is_active)
+        : []
 
     // Duplicate check for equipment_number
     const {
@@ -103,29 +108,6 @@ export default function EquipmentForm({ initialData, isEditing = false, cloneFro
         images: (initialData?.images as any) || [],
         is_active: initialData?.is_active ?? true,
     })
-
-    // Pre-fill form when clone data is loaded
-    useEffect(() => {
-        if (cloneData && isCloning) {
-            setFormData({
-                name: cloneData.name || '',
-                equipment_number: '', // Leave empty for user to fill
-                brand: (cloneData as any)?.brand || '',
-                model: (cloneData as any)?.model || '',
-                equipment_type_id: (cloneData as any)?.equipment_type_id || '',
-                status: (cloneData.status || 'ready') as any,
-                location: (cloneData.location as any) || { building: '', room: '' },
-                specifications: (cloneData.specifications as any) || {},
-                images: (cloneData.images as any) || [],
-                is_active: cloneData.is_active ?? true,
-            })
-            setIsCloning(false)
-            // Focus on equipment_number field
-            setTimeout(() => {
-                equipmentNumberRef.current?.focus()
-            }, 100)
-        }
-    }, [cloneData, isCloning])
 
     const mutation = useMutation({
         mutationFn: async (data: EquipmentInsert) => {
@@ -289,7 +271,7 @@ export default function EquipmentForm({ initialData, isEditing = false, cloneFro
                                 </label>
                                 <div className="relative">
                                     <input
-                                        ref={equipmentNumberRef}
+                                        autoFocus={!!cloneFromId}
                                         type="text"
                                         required
                                         className={`w-full rounded-lg border px-3 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 pr-10 ${isEquipmentNumberDuplicate

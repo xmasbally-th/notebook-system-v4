@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useEffect } from 'react'
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react'
 
@@ -44,13 +45,13 @@ export default function Error({
                         <RefreshCw className="w-4 h-4" />
                         ลองใหม่
                     </button>
-                    <a
+                    <Link
                         href="/"
                         className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium rounded-xl transition-colors"
                     >
                         <Home className="w-4 h-4" />
                         กลับหน้าหลัก
-                    </a>
+                    </Link>
                 </div>
             </div>
         </div>

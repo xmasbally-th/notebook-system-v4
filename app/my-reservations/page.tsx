@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import { useUserReservations } from '@/hooks/useReservations'
 import { cancelReservation, ReservationStatus } from '@/lib/reservations'
 import { useState } from 'react'
@@ -103,7 +104,7 @@ export default function MyReservationsPage() {
                                                 <div className="flex items-center gap-4">
                                                     <div className="w-16 h-16 bg-gray-100 rounded-lg flex items-center justify-center overflow-hidden flex-shrink-0">
                                                         {reservation.equipment?.images?.[0] ? (
-                                                            <img
+                                                            <AppImage width={64} height={64}
                                                                 src={reservation.equipment.images[0]}
                                                                 alt=""
                                                                 className="w-16 h-16 object-cover"

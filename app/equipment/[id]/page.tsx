@@ -1,3 +1,4 @@
+import AppImage from '@/components/ui/AppImage'
 import { createClient } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
@@ -94,7 +95,7 @@ export default async function EquipmentDetailsPage({
                     <div className="grid grid-cols-1 md:grid-cols-2">
                         {/* Image Side - Thumbnail */}
                         <div className="bg-gray-100 relative flex items-center justify-center p-4">
-                            <img
+                            <AppImage width={640} height={400}
                                 src={imageUrl}
                                 alt={item.name}
                                 className="object-contain w-full max-h-[200px] md:max-h-[250px] rounded-lg"

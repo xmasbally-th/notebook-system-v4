@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { getSupabaseCredentials } from '@/lib/supabase-helpers'
 import { useState, useMemo } from 'react'
@@ -271,7 +272,7 @@ export default function StaffOverduePage() {
                                             <div className="relative flex-shrink-0">
                                                 <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl bg-white/80 border border-gray-250/30 flex items-center justify-center overflow-hidden shadow-sm group-hover:scale-[1.02] transition-transform duration-300">
                                                     {loan.equipment?.images?.[0] ? (
-                                                        <img src={loan.equipment.images[0]} alt="" className="w-full h-full object-cover" />
+                                                        <AppImage width={64} height={64} src={loan.equipment.images[0]} alt="" className="w-full h-full object-cover" />
                                                     ) : (
                                                         <Package className="w-10 h-10 text-gray-300" />
                                                     )}

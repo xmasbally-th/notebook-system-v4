@@ -1,5 +1,6 @@
 'use client'
 
+import AppImage from '@/components/ui/AppImage'
 import React, { useState } from 'react'
 import Link from 'next/link'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -393,7 +394,7 @@ export default function AdminEquipmentList() {
                                                     <div className="flex items-center gap-3">
                                                         <div className="h-12 w-12 flex-shrink-0 rounded-lg overflow-hidden bg-gray-100">
                                                             {(item.images as any)?.[0] ? (
-                                                                <img
+                                                                <AppImage width={48} height={48}
                                                                     src={(item.images as any)[0]}
                                                                     alt={item.name}
                                                                     className="h-12 w-12 object-cover"
@@ -472,7 +473,7 @@ export default function AdminEquipmentList() {
                                             {/* Image */}
                                             <div className="h-16 w-16 flex-shrink-0 rounded-lg overflow-hidden bg-gray-200">
                                                 {(item.images as any)?.[0] ? (
-                                                    <img
+                                                    <AppImage width={64} height={64}
                                                         src={(item.images as any)[0]}
                                                         alt={item.name}
                                                         className="h-16 w-16 object-cover"

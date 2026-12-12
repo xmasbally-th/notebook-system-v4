@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useEffectEvent, useId } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { getSupabaseBrowserClient } from '@/lib/supabase-helpers'
 
@@ -13,41 +13,29 @@ export function useRealtimeInvalidator(
     queryKeys: string[][]
 ) {
     const queryClient = useQueryClient()
-    const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const channelId = useId()
+    const tableNames = tables.join(',')
+    const invalidate = useEffectEvent(() => {
+        queryKeys.forEach(queryKey => queryClient.invalidateQueries({ queryKey }))
+    })
 
     useEffect(() => {
         const client = getSupabaseBrowserClient()
-        if (!client) return
+        if (!client || !tableNames) return
 
-        const channelName = `invalidator-${tables.join('-')}`
-
-        let channel = client.channel(channelName)
-
-        tables.forEach(table => {
-            channel = channel.on(
-                'postgres_changes',
-                { event: '*', schema: 'public', table: table },
-                () => {
-                    // Debounce: batch rapid changes into one invalidation (300ms)
-                    if (debounceTimerRef.current) {
-                        clearTimeout(debounceTimerRef.current)
-                    }
-                    debounceTimerRef.current = setTimeout(() => {
-                        queryKeys.forEach(queryKey => {
-                            queryClient.invalidateQueries({ queryKey })
-                        })
-                    }, 300)
-                }
-            )
-        })
-
-        channel.subscribe()
-
-        return () => {
-            if (debounceTimerRef.current) {
-                clearTimeout(debounceTimerRef.current)
-            }
-            client.removeChannel(channel)
+        const channel = client.channel(`invalidator-${channelId}`)
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const schedule = () => {
+            clearTimeout(timer)
+            timer = setTimeout(() => invalidate(), 300)
         }
-    }, [tables.join(','), queryKeys.join(',')])
+        for (const table of tableNames.split(',')) {
+            channel.on('postgres_changes', { event: '*', schema: 'public', table }, schedule)
+        }
+        channel.subscribe()
+        return () => {
+            clearTimeout(timer)
+            void client.removeChannel(channel)
+        }
+    }, [channelId, tableNames])
 }
