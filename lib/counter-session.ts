@@ -1,92 +1,32 @@
-import crypto from 'crypto'
+import { createHmac, timingSafeEqual } from 'node:crypto'
 
-const TOKEN_EXPIRY_MS = 20 * 60 * 1000 // 20 minutes
-const SECRET = process.env.SUPABASE_SERVICE_ROLE_KEY || 'notebook-system-counter-secret-key'
+const TOKEN_EXPIRY_MS = 20 * 60 * 1000
+const tokenFormat = /^(?:eq_([^_]+)|cnt)_(\d+)_([a-f0-9]{16})$/
 
-export interface CounterTokenPayload {
-    timestamp: number
-    type: 'counter' | 'equipment'
-    equipmentId?: string
+// Preserve the token format used by the rollback build. Never sign with a default key.
+function signature(timestamp: number, equipmentId?: string) {
+    const secret = process.env.SUPABASE_SERVICE_ROLE_KEY
+    if (!secret) return null
+    const payload = equipmentId ? `equipment:${equipmentId}:${timestamp}` : `counter:${timestamp}`
+    return createHmac('sha256', secret).update(payload).digest('hex').slice(0, 16)
 }
 
-/**
- * สร้าง Token สำหรับยืนยันการอยู่หน้าเคาน์เตอร์
- */
-export function generateCounterToken(equipmentId?: string): string {
+export function generateCounterToken(equipmentId?: string) {
     const timestamp = Date.now()
-    const type = equipmentId ? 'equipment' : 'counter'
-    const rawData = equipmentId ? `${type}:${equipmentId}:${timestamp}` : `${type}:${timestamp}`
-    const hmac = crypto.createHmac('sha256', SECRET).update(rawData).digest('hex').substring(0, 16)
-    
-    // Format: type_equipmentId_timestamp_hmac or type_timestamp_hmac
-    if (equipmentId) {
-        return `eq_${equipmentId}_${timestamp}_${hmac}`
-    }
-    return `cnt_${timestamp}_${hmac}`
+    const mac = signature(timestamp, equipmentId)
+    if (!mac) return null
+    return `${equipmentId ? 'eq_' + equipmentId : 'cnt'}_${timestamp}_${mac}`
 }
 
-/**
- * ตรวจสอบความถูกต้องและอายุของ Counter Token
- */
-export function verifyCounterToken(token: string): { valid: boolean; error?: string; equipmentId?: string } {
-    if (!token || typeof token !== 'string') {
-        return { valid: false, error: 'ไม่พบรหัสยืนยันการสแกนเคาน์เตอร์' }
-    }
+export function verifyCounterToken(token: unknown, equipmentId: string): token is string {
+    if (typeof token !== 'string') return false
+    const match = tokenFormat.exec(token)
+    if (!match) return false
+    const [, target, time, mac] = match
+    if (target && target !== equipmentId) return false
 
-    try {
-        const parts = token.split('_')
-        if (parts.length < 3) {
-            return { valid: false, error: 'รูปแบบรหัสยืนยันไม่ถูกต้อง' }
-        }
-
-        const prefix = parts[0]
-        if (prefix === 'cnt') {
-            // cnt_timestamp_hmac
-            const timestamp = parseInt(parts[1], 10)
-            const signature = parts[2]
-
-            if (isNaN(timestamp)) {
-                return { valid: false, error: 'เวลาในรหัสยืนยันไม่ถูกต้อง' }
-            }
-
-            // Check expiration (20 mins)
-            if (Date.now() - timestamp > TOKEN_EXPIRY_MS) {
-                return { valid: false, error: 'รหัสยืนยันหน้าเคาน์เตอร์หมดอายุแล้ว (เกิน 20 นาที) กรุณาสแกนใหม่อีกครั้ง' }
-            }
-
-            // Check signature
-            const rawData = `counter:${timestamp}`
-            const expectedHmac = crypto.createHmac('sha256', SECRET).update(rawData).digest('hex').substring(0, 16)
-            if (signature !== expectedHmac) {
-                return { valid: false, error: 'รหัสยืนยันไม่ถูกต้อง' }
-            }
-
-            return { valid: true }
-        } else if (prefix === 'eq') {
-            // eq_equipmentId_timestamp_hmac
-            const equipmentId = parts[1]
-            const timestamp = parseInt(parts[2], 10)
-            const signature = parts[3]
-
-            if (isNaN(timestamp)) {
-                return { valid: false, error: 'เวลาในรหัสยืนยันไม่ถูกต้อง' }
-            }
-
-            if (Date.now() - timestamp > TOKEN_EXPIRY_MS) {
-                return { valid: false, error: 'รหัสยืนยันสแกนอุปกรณ์หมดอายุแล้ว กรุณาสแกนใหม่' }
-            }
-
-            const rawData = `equipment:${equipmentId}:${timestamp}`
-            const expectedHmac = crypto.createHmac('sha256', SECRET).update(rawData).digest('hex').substring(0, 16)
-            if (signature !== expectedHmac) {
-                return { valid: false, error: 'รหัสยืนยันอุปกรณ์ไม่ถูกต้อง' }
-            }
-
-            return { valid: true, equipmentId }
-        }
-
-        return { valid: false, error: 'ประเภทของรหัสยืนยันไม่ถูกต้อง' }
-    } catch (err: any) {
-        return { valid: false, error: `เกิดข้อผิดพลาดในการตรวจสอบรหัส: ${err?.message}` }
-    }
+    const age = Date.now() - Number(time)
+    if (age < 0 || age > TOKEN_EXPIRY_MS) return false
+    const expected = signature(Number(time), target)
+    return expected !== null && timingSafeEqual(Buffer.from(mac), Buffer.from(expected))
 }

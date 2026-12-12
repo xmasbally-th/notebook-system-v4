@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { getBangkokDateStr } from './loan-deadline'
 import type { createClient } from '@/lib/supabase/server'
 
 type BookingClient = Awaited<ReturnType<typeof createClient>>
@@ -6,9 +7,6 @@ type BookingClient = Awaited<ReturnType<typeof createClient>>
 const timePattern = /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?$/
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/
 const dayMs = 86_400_000
-const bangkokCalendar = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit',
-})
 
 function calendarDay(value: string) {
     const date = value.split('T')[0]
@@ -16,12 +14,6 @@ function calendarDay(value: string) {
     const midnight = new Date(`${date}T00:00:00Z`)
     if (!Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== date) return null
     return { date, midnight }
-}
-
-function bangkokDay(now: Date) {
-    const parts = bangkokCalendar.formatToParts(now)
-    const fields = Object.fromEntries(parts.map(({ type, value }) => [type, value]))
-    return calendarDay(`${fields.year}-${fields.month}-${fields.day}`)!
 }
 
 const configTime = z.string().regex(timePattern).nullable()
@@ -93,7 +85,7 @@ export function validateBookingWindow(policy: BookingPolicy, input: BookingWindo
     if (reserving && !policy.reservationActive) return denied('ระบบจองล่วงหน้าปิดให้บริการชั่วคราว')
     if (!reserving && !policy.loanActive) return denied('ระบบยืม-คืนปิดให้บริการชั่วคราว')
 
-    const today = bangkokDay(now)
+    const today = calendarDay(getBangkokDateStr(now))!
     const startDay = reserving ? calendarDay(input.startDate) : today
     const endDay = calendarDay(input.endDate)
     if (!startDay || !endDay) return denied('รูปแบบวันที่ไม่ถูกต้อง')
@@ -159,10 +151,25 @@ export async function readBookingPolicy(client: BookingClient, userType: string)
 }
 
 export async function readPendingEvaluationCount(client: BookingClient, userId: string, policy: BookingPolicy) {
-    const cutoff = `${policy.evaluationCutoff ?? bangkokDay(new Date()).date}T00:00:00+07:00`
+    const cutoff = `${policy.evaluationCutoff ?? getBangkokDateStr(new Date())}T00:00:00+07:00`
     const { error, count } = await client.from('loanRequests')
         .select('id,evaluations()', { count: 'exact', head: true })
         .eq('user_id', userId).eq('status', 'returned').gte('updated_at', cutoff)
         .is('evaluations', null)
     return error ? null : count
+}
+
+export async function checkBookingWindowAndEvaluation(client: BookingClient, borrower: {
+    id: string; user_type: string
+}, input: BookingWindowInput) {
+    const action = input.kind === 'loan' ? 'ยืม' : 'จอง'
+    const policy = await readBookingPolicy(client, borrower.user_type)
+    if (!policy) return denied(`ไม่สามารถตรวจสอบการตั้งค่าการ${action}ได้ กรุณาลองใหม่`)
+    const window = validateBookingWindow(policy, input)
+    if (!window.ok) return window
+
+    const count = await readPendingEvaluationCount(client, borrower.id, policy)
+    if (count === null) return denied('ไม่สามารถตรวจสอบแบบประเมินได้ กรุณาลองใหม่')
+    if (count > 0) return denied(`คุณมีรายการยืมอุปกรณ์ที่ส่งคืนแล้วแต่ยังไม่ได้ทำแบบประเมินความพึงพอใจ (${count} รายการ) กรุณาทำแบบประเมินความพึงพอใจก่อนทำการ${action}ใหม่`)
+    return window
 }

@@ -64,6 +64,7 @@ async function fixture(currentProfile, { updateError = null, requestError = null
         },
     }
     const imports = {
+        '@/lib/app-url': { getAppUrl: () => 'http://localhost:3000' },
         '@/lib/notifications': {},
         '@/lib/serverNotify': { notifyAndLog: async () => {} },
         '@/lib/supabase/server': { createClient: async () => client },

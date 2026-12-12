@@ -1,5 +1,6 @@
 'use server'
 
+import { getAppUrl } from '@/lib/app-url'
 import { notifyAndLog } from '@/lib/serverNotify'
 import { createClient } from '@/lib/supabase/server'
 import { headers } from 'next/headers'
@@ -142,7 +143,7 @@ async function notifyNewRegistration(supabase: RegistrationClient, userId: strin
         const userIdCode = profile.user_id || 'ไม่ระบุ'
 
         const userTypeLabel = BORROWER_TYPE_LABELS[requestedType]
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
 
         const discordEmbed = {
             title: '🔔 มีผู้ลงทะเบียนสมาชิกใหม่ (New Registration)',

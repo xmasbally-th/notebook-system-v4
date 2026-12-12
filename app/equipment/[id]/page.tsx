@@ -33,16 +33,7 @@ export default async function EquipmentDetailsPage({
     const [{ id }, resolvedSearchParams] = await Promise.all([params, searchParams])
     const rawToken = resolvedSearchParams?.token
 
-    let isCounterMode = false
-    let verifiedToken: string | undefined = undefined
-
-    if (rawToken) {
-        const check = verifyCounterToken(rawToken)
-        if (check.valid && (!check.equipmentId || check.equipmentId === id)) {
-            isCounterMode = true
-            verifiedToken = rawToken
-        }
-    }
+    const verifiedToken = verifyCounterToken(rawToken, id) ? rawToken : undefined
 
     const supabase = await createClient()
 
@@ -75,12 +66,10 @@ export default async function EquipmentDetailsPage({
     const userStatus = viewer?.status ?? 'guest'
     const userRole = viewer?.role ?? 'user'
     const isStaffOrAdmin = userRole === 'staff' || userRole === 'admin'
-    if (!isCounterMode && isStaffOrAdmin && resolvedSearchParams?.mode === 'counter') {
-        isCounterMode = true
-    }
+    const isCounterMode = Boolean(verifiedToken) || (isStaffOrAdmin && resolvedSearchParams?.mode === 'counter')
 
     const redirectTarget = `/equipment/${id}${rawToken ? `?mode=counter&token=${encodeURIComponent(rawToken)}` : ''}`
-    const typeReturnTarget = isCounterMode && verifiedToken ? `/eq/${id}` : `/equipment/${id}`
+    const typeReturnTarget = verifiedToken ? `/eq/${id}` : `/equipment/${id}`
 
     const images = Array.isArray(item.images) ? item.images : []
     const imageUrl = images.length > 0 ? (images[0] as string) : 'https://placehold.co/800x600?text=No+Image'
@@ -217,4 +206,3 @@ export default async function EquipmentDetailsPage({
         </div>
     )
 }
-

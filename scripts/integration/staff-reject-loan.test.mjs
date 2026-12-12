@@ -28,78 +28,64 @@ function compileModule(path) {
 }
 
 const loadGuard = compileModule('../../lib/auth-guard.ts')
-const loadActions = compileModule('../../app/staff/loans/actions.ts')
+const loadStaff = compileModule('../../app/staff/loans/actions.ts')
+const loadAdmin = compileModule('../../app/admin/loans/actions.ts')
+const loadDecisions = compileModule('../../lib/loans/decisions.ts')
+const loadNotify = compileModule('../../lib/loans/notify-decision.ts')
 
-function createFixture(role) {
+function createFixture(role, status = 'approved') {
     const profileReads = []
     const notifications = []
-    const loans = new Map([
-        [pendingId, { id: pendingId, status: 'pending', user_id: borrowerId }],
-        [staleId, { id: staleId, status: 'approved', user_id: borrowerId }],
-    ])
+    const calls = []
     const client = {
         auth: { getUser: async () => ({ data: { user: { id: actorId } }, error: null }) },
         from(table) {
-            const filters = {}
-            let changes
+            assert.equal(table, 'profiles')
             return {
-                eq(column, value) {
-                    filters[column] = value
-                    return this
-                },
                 select() { return this },
-                update(values) {
-                    changes = values
-                    return this
-                },
-                async single() {
-                    assert.equal(table, 'profiles')
-                    profileReads.push(filters.id)
-                    return { data: { id: actorId, role, status: 'approved' }, error: null }
-                },
-                async maybeSingle() {
-                    assert.equal(table, 'loanRequests')
-                    const row = loans.get(filters.id)
-                    if (!row || row.status !== filters.status) return { data: null, error: null }
-                    Object.assign(row, changes)
-                    return { data: row, error: null }
-                },
+                eq(column, value) { profileReads.push(value); return this },
+                async single() { return { data: { id: actorId, role, status }, error: null } },
             }
+        },
+        rpc(name, args) {
+            assert.equal(name, 'decide_pending_loans')
+            calls.push(args)
+            const data = args.p_loan_ids.includes(pendingId)
+                ? [{ loan_id: pendingId, borrower_notification_id: borrowerId, equipment_name: 'Notebook' }]
+                : []
+            return { overrideTypes: async () => ({ data, error: null }) }
         },
     }
     const server = { createClient: async () => client }
-    const actions = loadActions({
+    const imports = {
         '@/lib/supabase/server': server,
         '@/lib/auth-guard': loadGuard({ '@/lib/supabase/server': server }),
-        '@/lib/schemas': schemas,
-        '@/lib/domain': {},
-        '@/lib/serverNotify': { notifyAndLog: async payload => notifications.push(payload) },
-        'next/cache': { revalidatePath() {} },
-    })
-
-    return { actions, loans, notifications, profileReads }
+        '@/lib/schemas/loanSchema': schemas,
+        '@/lib/loans/return': {},
+        './notify-decision': loadNotify({
+            '@/lib/app-url': { getAppUrl: () => 'https://fixture.invalid' },
+            '@/lib/domain/loan-deadline': { formatBangkokDate: () => 'date' },
+            '@/lib/serverNotify': { notifyAndLog: async payload => notifications.push(payload) },
+        }),
+        './refresh': { refreshLoans() {} },
+    }
+    imports['@/lib/loans/decisions'] = loadDecisions(imports)
+    return { actions: loadStaff(imports), admin: loadAdmin(imports), calls, notifications, profileReads }
 }
 
-test('a staff rejection uses one actor profile read and records the guarded role used for its audit', async () => {
-    const { actions, loans, notifications, profileReads } = createFixture('staff')
-
-    assert.deepEqual(await actions.rejectLoan(pendingId, reason), { success: true })
-    assert.equal(loans.get(pendingId).status, 'rejected')
-    assert.equal(loans.get(pendingId).rejection_reason, reason)
+test('a staff rejection trims the reason and leaves audit attribution to the authenticated RPC', async () => {
+    const { actions, calls, notifications, profileReads } = createFixture('staff')
+    assert.deepEqual(await actions.rejectLoan(pendingId, '  ' + reason + ' '), { success: true })
+    assert.deepEqual(calls, [{ p_source: 'staff', p_loan_ids: [pendingId], p_decision: 'rejected', p_reason: reason }])
     assert.equal(notifications.length, 1)
-    const audit = notifications[0].activity
-    assert.equal(audit.staffId, actorId)
-    assert.equal(audit.staffRole, 'staff')
-    assert.equal(audit.actionType, 'reject_loan')
-    assert.equal(audit.targetId, pendingId)
-    assert.equal(audit.targetUserId, borrowerId)
-    assert.equal(audit.details.reason, reason)
+    assert.equal(notifications[0].activity, undefined)
+    assert.deepEqual(notifications[0].welpruUserIds, [borrowerId])
+    assert.equal(notifications[0].welpruVariables.reason, reason)
     assert.deepEqual(profileReads, [actorId])
 })
 
-test('bulk rejection preserves admin audit role and reports a stale loan without side effects', async () => {
-    const { actions, loans, notifications, profileReads } = createFixture('admin')
-
+test('staff batch checks the operator once, reports a stale loan and notifies only changed rows', async () => {
+    const { actions, notifications, profileReads } = createFixture('admin')
     assert.deepEqual(await actions.bulkRejectLoans([pendingId, staleId], reason), {
         success: false,
         successCount: 1,
@@ -109,8 +95,41 @@ test('bulk rejection preserves admin audit role and reports a stale loan without
             { id: staleId, success: false, error: 'คำขอนี้ถูกดำเนินการแล้ว กรุณาโหลดข้อมูลใหม่' },
         ],
     })
-    assert.equal(loans.get(pendingId).status, 'rejected')
-    assert.deepEqual(loans.get(staleId), { id: staleId, status: 'approved', user_id: borrowerId })
-    assert.deepEqual(notifications.map(({ activity }) => [activity.targetId, activity.staffRole]), [[pendingId, 'admin']])
-    assert.deepEqual(profileReads, [actorId, actorId])
+    assert.equal(notifications.length, 1)
+    assert.match(notifications[0].discordMessage, /Admin/)
+    assert.deepEqual(profileReads, [actorId])
+})
+
+test('both approval pages use the audited RPC and skip stale notifications', async () => {
+    const { actions, admin, calls, notifications } = createFixture('admin')
+    assert.deepEqual(await actions.approveLoan(pendingId), { success: true })
+    assert.deepEqual(await admin.approveLoanRequests([pendingId, staleId]), {
+        success: true, count: 1, updatedIds: [pendingId],
+    })
+    assert.ok((await admin.approveLoanRequests([staleId])).error)
+    assert.deepEqual(calls.map(call => call.p_source), ['staff', 'admin', 'admin'])
+    assert.ok(calls.every(call => call.p_decision === 'approved' && call.p_reason === null))
+    assert.equal(notifications.length, 2)
+    assert.ok(notifications.every(note => note.eventKey === 'loan_approved' && !note.activity))
+})
+
+test('admin forwards optional reason without changing bulk rejection without a reason', async () => {
+    const { admin, calls, notifications } = createFixture('admin')
+    await admin.rejectLoanRequests([pendingId], reason)
+    await admin.rejectLoanRequests([pendingId, staleId])
+    assert.deepEqual(calls.map(call => call.p_reason), [reason, null])
+    assert.equal(notifications[0].welpruVariables.reason, reason)
+})
+
+test('invalid input and unapproved or unauthorized accounts never reach the RPC', async () => {
+    const { actions, admin, calls } = createFixture('staff')
+    assert.equal((await actions.rejectLoan(pendingId, '  ')).success, false)
+    assert.ok((await admin.rejectLoanRequests([pendingId], 'x'.repeat(501))).error)
+    assert.ok((await admin.approveLoanRequests([])).error)
+    assert.equal(calls.length, 0)
+    for (const fixture of [createFixture('user'), createFixture('admin', 'rejected')]) {
+        assert.equal((await fixture.actions.approveLoan(pendingId)).success, false)
+        assert.ok((await fixture.admin.rejectLoanRequests([pendingId])).error)
+        assert.equal(fixture.calls.length, 0)
+    }
 })

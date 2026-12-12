@@ -14,31 +14,14 @@ export const submitLoanSchema = z.object({
     returnTime: timeStringSchema.nullable().optional(),
 })
 
-// Schema สำหรับ approve/reject loan (ใช้ loanId เท่านั้น)
-export const loanActionSchema = z.object({
-    loanId: uuidSchema,
-})
-
-// Schema สำหรับ reject loan (ต้องมีเหตุผล)
-export const rejectLoanSchema = z.object({
-    loanId: uuidSchema,
-    reason: z.string()
-        .trim()
-        .min(1, 'กรุณาระบุเหตุผลในการปฏิเสธ')
-        .max(500, 'เหตุผลยาวเกินไป (สูงสุด 500 ตัวอักษร)'),
-})
-
-// Schema สำหรับ bulk actions
+const rejectionReason = z.string().trim().max(500, 'เหตุผลยาวเกินไป (สูงสุด 500 ตัวอักษร)')
 export const bulkLoanActionSchema = z.object({
     loanIds: z.array(uuidSchema).min(1, 'กรุณาเลือกอย่างน้อย 1 รายการ'),
+    reason: rejectionReason.optional(),
 })
 
-export const bulkRejectLoanSchema = z.object({
-    loanIds: z.array(uuidSchema).min(1, 'กรุณาเลือกอย่างน้อย 1 รายการ'),
-    reason: z.string()
-        .trim()
-        .min(1, 'กรุณาระบุเหตุผลในการปฏิเสธ')
-        .max(500, 'เหตุผลยาวเกินไป (สูงสุด 500 ตัวอักษร)'),
+export const bulkRejectLoanSchema = bulkLoanActionSchema.extend({
+    reason: rejectionReason.min(1, 'กรุณาระบุเหตุผลในการปฏิเสธ'),
 })
 
 // Schema สำหรับบันทึกการคืนอุปกรณ์
@@ -50,6 +33,15 @@ export const processReturnSchema = z.object({
     }),
     notes: z.string().trim().max(1000, 'หมายเหตุยาวเกินไป').optional(),
 })
+
+// The staff desk can also record lost equipment and accepts free-form notes.
+export const staffReturnSchema = processReturnSchema.extend({
+    condition: z.enum([...processReturnSchema.shape.condition.options, 'lost']),
+    notes: z.string().optional(),
+})
+
+export type StaffReturnInput = z.input<typeof staffReturnSchema>
+export type AdminReturnCondition = z.input<typeof processReturnSchema>['condition']
 
 // Helper: ดึงข้อมูลจาก FormData แล้ว Parse ผ่าน submitLoanSchema
 export function parseLoanFormData(formData: FormData) {

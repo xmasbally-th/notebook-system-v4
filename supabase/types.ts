@@ -15,6 +15,12 @@ type LoanNotificationDetails = {
     borrower_notification_id: string | null
 }
 
+export type LoanDecisionResult = Omit<LoanNotificationDetails, 'borrower_id'> & {
+    loan_id: string
+    start_date: string
+    end_date: string
+}
+
 export type PickupReservationResult = (LoanNotificationDetails & {
     applied: true
     loan_id: string
@@ -171,6 +177,8 @@ export interface Database {
                     returned_at: string | null
                     return_condition: string | null
                     return_notes: string | null
+                    approved_by: string | null
+                    rejection_reason: string | null
                     status: 'pending' | 'approved' | 'rejected' | 'returned'
                     reason: string | null
                     created_at: string
@@ -186,6 +194,8 @@ export interface Database {
                     returned_at?: string | null
                     return_condition?: string | null
                     return_notes?: string | null
+                    approved_by?: string | null
+                    rejection_reason?: string | null
                     status?: 'pending' | 'approved' | 'rejected' | 'returned'
                     reason?: string | null
                     created_at?: string
@@ -201,6 +211,8 @@ export interface Database {
                     returned_at?: string | null
                     return_condition?: string | null
                     return_notes?: string | null
+                    approved_by?: string | null
+                    rejection_reason?: string | null
                     status?: 'pending' | 'approved' | 'rejected' | 'returned'
                     reason?: string | null
                     created_at?: string
@@ -444,6 +456,15 @@ export interface Database {
             }
         }
         Functions: {
+            decide_pending_loans: {
+                Args: {
+                    p_loan_ids: string[]
+                    p_decision: 'approved' | 'rejected'
+                    p_source: 'staff' | 'admin'
+                    p_reason?: string | null
+                }
+                Returns: LoanDecisionResult[]
+            }
             approve_staff_loan_with_audit: {
                 Args: { p_loan_id: string }
                 Returns: boolean

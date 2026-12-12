@@ -7,6 +7,7 @@
  * - Never throws — all failures are logged gracefully
  */
 
+import { getAppUrl } from '@/lib/app-url'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { sendDiscordNotification, sendWeLPRUNotification, type NotificationType, type DiscordEmbed } from './notifications'
 import type { ActionType } from './staffActivityLog'
@@ -302,7 +303,6 @@ export async function notifyAndLog(params: NotifyAndLogParams): Promise<void> {
                 ?? (userDefault?.body ? applyTemplate(userDefault.body, params.welpruVariables) : undefined)
 
             if (title && body) {
-                console.log(`[notifyAndLog] User WeLPRU: event=${params.eventKey || 'none'}, to=${params.welpruUserIds.join(',')}, title="${title}"`)
                 tasks.push(sendWeLPRUNotification({
                     userIds: params.welpruUserIds,
                     title,
@@ -324,10 +324,8 @@ export async function notifyAndLog(params: NotifyAndLogParams): Promise<void> {
     if (params.eventKey) {
         const adminDefaultOn = ADMIN_WELPRU_DEFAULT_ON.has(params.eventKey)
         const shouldSendAdminWelpru = eventCfg.admin_welpru ?? adminDefaultOn
-        console.log(`[notifyAndLog] Admin WeLPRU check: event=${params.eventKey}, admin_welpru=${eventCfg.admin_welpru}, defaultOn=${adminDefaultOn}, shouldSend=${shouldSendAdminWelpru}`)
         if (shouldSendAdminWelpru) {
             const adminIds = await getAdminWelpruIds()
-            console.log(`[notifyAndLog] Admin IDs: ${JSON.stringify(adminIds)}`)
             if (adminIds.length > 0) {
                 const defaults = params.eventKey ? ADMIN_EVENT_DEFAULTS[params.eventKey] : undefined
                 const adminTitle = eventCfg.admin_welpru_title
@@ -335,11 +333,10 @@ export async function notifyAndLog(params: NotifyAndLogParams): Promise<void> {
                 const adminBody = eventCfg.admin_welpru_body
                     ?? (defaults?.body ? applyTemplate(defaults.body, params.welpruVariables) : undefined)
 
-                const appUrl = process.env.NEXT_PUBLIC_APP_URL || ''
+                const appUrl = getAppUrl()
                 const adminLink = defaults?.link ? `${appUrl}${defaults.link}` : undefined
 
                 if (adminTitle && adminBody) {
-                    console.log(`[notifyAndLog] Sending admin WeLPRU to ${adminIds.length} recipients: "${adminTitle}"`)
                     tasks.push(sendWeLPRUNotification({
                         userIds: adminIds,
                         title: adminTitle,
@@ -354,8 +351,6 @@ export async function notifyAndLog(params: NotifyAndLogParams): Promise<void> {
                 } else {
                     console.warn(`[notifyAndLog] Admin WeLPRU skipped: missing title/body for ${params.eventKey}`)
                 }
-            } else {
-                console.log(`[notifyAndLog] Admin WeLPRU skipped: no admin IDs configured`)
             }
         }
     }

@@ -1,5 +1,6 @@
 'use server'
 
+import { getAppUrl } from '@/lib/app-url'
 import { createAdminClient } from '@/lib/supabase/server'
 import { requireAdmin, requireStaff } from '@/lib/auth-guard'
 import { revalidatePath } from 'next/cache'
@@ -361,7 +362,7 @@ export async function approveReservationAction(reservationId: string): Promise<{
         const borrowerName = `${borrowerProfile?.first_name || ''} ${borrowerProfile?.last_name || ''}`.trim()
         const equipmentName = reservation.equipment?.name || 'อุปกรณ์'
         const equipmentNumber = reservation.equipment?.equipment_number || '-'
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
 
         // 5. ส่งการแจ้งเตือน Discord + WeLPRU + Activity Log
         await notifyAndLog({
@@ -449,7 +450,7 @@ export async function rejectReservationAction(reservationId: string, reason: str
         const borrowerName = `${borrowerProfile?.first_name || ''} ${borrowerProfile?.last_name || ''}`.trim()
         const equipmentName = reservation.equipment?.name || 'อุปกรณ์'
         const equipmentNumber = reservation.equipment?.equipment_number || '-'
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
 
         await notifyAndLog({
             eventKey: 'reservation_rejected',
@@ -536,7 +537,7 @@ export async function markReadyReservationAction(reservationId: string): Promise
         const borrowerName = `${borrowerProfile?.first_name || ''} ${borrowerProfile?.last_name || ''}`.trim()
         const equipmentName = reservation.equipment?.name || 'อุปกรณ์'
         const equipmentNumber = reservation.equipment?.equipment_number || '-'
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
 
         await notifyAndLog({
             eventKey: 'reservation_ready',

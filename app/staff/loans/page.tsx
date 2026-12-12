@@ -63,25 +63,13 @@ export default function StaffLoansPage() {
     // Approve/Reject Mutation
     const updateStatusMutation = useMutation({
         mutationFn: async ({ id, status, reason }: { id: string, status: 'approved' | 'rejected', reason?: string }) => {
-            console.log('[updateStatusMutation] Starting mutation:', { id, status, reason })
-
-            if (status === 'approved') {
-                console.log('[updateStatusMutation] Calling approveLoan server action...')
-                const result = await approveLoan(id)
-                console.log('[updateStatusMutation] Server action result:', result)
-                if (!result.success) throw new Error(result.error || 'Unknown error')
-                return { id, status }
-            }
-
-            // For rejection, use server action
-            console.log('[updateStatusMutation] Calling rejectLoan server action...')
-            const result = await rejectLoan(id, reason || 'ไม่ระบุเหตุผล')
-            console.log('[updateStatusMutation] Server action result:', result)
+            const result = status === 'approved'
+                ? await approveLoan(id)
+                : await rejectLoan(id, reason || 'ไม่ระบุเหตุผล')
             if (!result.success) throw new Error(result.error || 'Unknown error')
             return { id, status }
         },
         onSuccess: ({ status }) => {
-            console.log('[updateStatusMutation] Success:', status)
             queryClient.invalidateQueries({ queryKey: ['staff-loan-requests'] })
             queryClient.invalidateQueries({ queryKey: ['staff-dashboard-stats'] })
             setSelectedIds([])
@@ -96,25 +84,21 @@ export default function StaffLoansPage() {
     // Bulk Action Mutation
     const bulkUpdateMutation = useMutation({
         mutationFn: async ({ ids, status, reason }: { ids: string[], status: 'approved' | 'rejected', reason?: string }) => {
-            if (status === 'approved') {
-                const result = await bulkApproveLoans(ids)
-                if (!result.success) {
-                    const failedItems = result.results.filter(r => !r.success)
-                    throw new Error(`ไม่สามารถอนุมัติ ${result.failedCount} รายการ: ${failedItems[0]?.error || 'Unknown error'}`)
-                }
-                return result
-            } else {
-                const result = await bulkRejectLoans(ids, reason || 'ไม่ระบุเหตุผล')
-                if (!result.success) {
-                    throw new Error(`ไม่สามารถปฏิเสธ ${result.failedCount} รายการ`)
-                }
-                return result
+            const result = status === 'approved'
+                ? await bulkApproveLoans(ids)
+                : await bulkRejectLoans(ids, reason || 'ไม่ระบุเหตุผล')
+            if (!result.success) {
+                const error = result.results.find(item => !item.success)?.error
+                throw new Error(`ดำเนินการไม่สำเร็จ ${result.failedCount} รายการ: ${error || 'กรุณาลองใหม่'}`)
             }
+            return result
         },
-        onSuccess: () => {
+        onSettled: () => {
             queryClient.invalidateQueries({ queryKey: ['staff-loan-requests'] })
             queryClient.invalidateQueries({ queryKey: ['staff-dashboard-stats'] })
             setSelectedIds([])
+        },
+        onSuccess: () => {
             toast.success('ดำเนินการเรียบร้อยแล้ว')
         },
         onError: (error: any) => {

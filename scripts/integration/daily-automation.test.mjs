@@ -18,6 +18,12 @@ function load(path, imports, env = {}) {
     const exports = {}
     const fixtureRequire = name => {
         if (Object.hasOwn(imports, name)) return imports[name]
+        if (name === './refresh') return load('lib/loans/refresh.ts', imports, env)
+        if (name === '@/lib/qr-scan-resolver') return load('lib/qr-scan-resolver.ts', imports, env)
+        if (name === '@/lib/app-url') return load('lib/app-url.ts', imports, env)
+        if (name === '@/lib/loans/return') return load('lib/loans/return.ts', imports, env)
+        if (name === '@/lib/schemas/loanSchema') return load('lib/schemas/loanSchema.ts', imports, env)
+        if (name === './commonSchema') return load('lib/schemas/commonSchema.ts', imports, env)
         if (name === '@/lib/domain/loan-deadline') return load('lib/domain/loan-deadline.ts', imports, env)
         if (name === '@/lib/loan-reminders') return load('lib/loan-reminders.ts', imports, env)
         return nodeRequire(name)

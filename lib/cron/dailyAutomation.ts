@@ -11,6 +11,7 @@
  * 3. Expired Reservation Cleanup: Cancel & mark 'expired' for reservations past scheduled pickup day
  */
 
+import { getAppUrl } from '@/lib/app-url'
 import { createAdminClient } from '@/lib/supabase/server'
 import { sendDiscordNotification, sendWeLPRUNotification, type DiscordEmbed } from '@/lib/notifications'
 import { formatThaiDate } from '@/lib/formatThaiDate'
@@ -97,7 +98,7 @@ async function processOverdueLoans(admin: any, now: Date): Promise<AutomationTas
             dueTimeStr: string
         }> = []
 
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
 
         for (const loan of loans) {
             try {
@@ -232,7 +233,7 @@ async function processDueSoonLoans(admin: any, now: Date): Promise<AutomationTas
             dueTimeStr: string
         }> = []
 
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
 
         for (const loan of loans) {
             try {
@@ -398,7 +399,7 @@ async function processExpiredReservations(admin: any, now: Date): Promise<Automa
             reservedDateFormatted: string
         }> = []
 
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
 
         for (const res of due) {
             try {

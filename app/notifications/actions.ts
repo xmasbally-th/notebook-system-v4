@@ -1,5 +1,6 @@
 'use server'
 
+import { getAppUrl } from '@/lib/app-url'
 import { createClient } from '@/lib/supabase/server'
 import { sendDiscordNotification } from '@/lib/notifications'
 import { formatThaiDate, formatThaiDateTime } from '@/lib/formatThaiDate'
@@ -38,7 +39,7 @@ export async function notifyReservationCreated(reservationId: string) {
         const fullName = `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim()
         const dept = profile?.departments?.name || '-'
 
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
 
         const message = `
 **📅 การจองอุปกรณ์ใหม่ (New Reservation)**
@@ -115,7 +116,7 @@ ${header}
 ${reservation.rejection_reason ? `💬 **เหตุผล:** ${reservation.rejection_reason}` : ''}
         `.trim()
 
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
         const eventKeyMap: Record<string, any> = {
             'approved': 'reservation_approved',
             'rejected': 'reservation_rejected',
@@ -168,7 +169,7 @@ export async function notifyReturn(loanId: string, condition: string, notes?: st
         const isDamaged = condition !== 'good'
         const header = isDamaged ? '**⚠️ คืนอุปกรณ์ (มีปัญหา/ชำรุด) (Returned with Issues)**' : '**✅ คืนอุปกรณ์สำเร็จ (Returned)**'
 
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
 
         const message = `
 ${header}
@@ -231,7 +232,7 @@ export async function notifyOverdueLoan(loanId: string) {
         }
 
         // 2. WeLPRU & Discord notification using notifyAndLog helper
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
 
         const discordMessage = `
 ⚠️ **แจ้งเตือนเลยกำหนดส่งคืน (Overdue Loan Reminder)**
@@ -261,4 +262,3 @@ export async function notifyOverdueLoan(loanId: string) {
         return { success: false, error: 'บันทึกการแจ้งเตือนไม่สำเร็จ กรุณาลองใหม่' }
     }
 }
-

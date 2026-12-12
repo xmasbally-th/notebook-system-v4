@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
-import { extractEquipmentIdentifier } from '@/lib/qr-scan-resolver'
+import { parseEquipmentCode } from '@/lib/qr-scan-resolver'
 import { supabase } from '@/lib/supabase/client'
 import QrScannerModal from '@/components/scanner/QrScannerModal'
 import type { Database } from '@/supabase/types'
@@ -88,12 +88,7 @@ export default function BorrowerEquipmentScanner({ onClose }: { onClose: () => v
             isOpen
             onClose={onClose}
             onScanSuccess={(decodedText) => {
-                let target = ''
-                try {
-                    target = extractEquipmentIdentifier(decodedText)
-                } catch {
-                    // An unreadable URL should leave the launcher usable.
-                }
+                const target = parseEquipmentCode(decodedText)?.value
                 onClose()
                 if (target) router.push(`/eq/${encodeURIComponent(target)}`)
             }}

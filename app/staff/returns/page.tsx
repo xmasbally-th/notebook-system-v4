@@ -10,7 +10,8 @@ import {
 } from 'lucide-react'
 import { useToast } from '@/components/ui/toast'
 import { lookupStaffReturnLoan, returnLoan } from './actions'
-import { parseStaffReturnCode, selectStaffReturnMatches, type StaffReturnLoan } from '@/lib/staff-return-lookup'
+import { parseEquipmentCode } from '@/lib/qr-scan-resolver'
+import { selectStaffReturnMatches, type StaffReturnLoan } from '@/lib/staff-return-lookup'
 import StaffReturnMatches from '@/components/staff/StaffReturnMatches'
 import QrScannerModal from '@/components/scanner/QrScannerModal'
 import { formatBangkokDate, formatLoanReturnTime, getLoanDaysOverdue } from '@/lib/domain/loan-deadline'
@@ -144,7 +145,7 @@ export default function StaffReturnsPage() {
         if (lookupPending.current) return
         setShowScanner(false)
         setReturnChoices([])
-        const code = parseStaffReturnCode(rawCode)
+        const code = parseEquipmentCode(rawCode)
         if (!code) {
             toast.error('กรุณาระบุหมายเลขอุปกรณ์ที่ถูกต้อง')
             return

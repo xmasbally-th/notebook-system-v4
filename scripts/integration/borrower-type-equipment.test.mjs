@@ -48,7 +48,7 @@ async function equipmentPage(profile, search = {}) {
         }) },
         '@/lib/auth-return': authReturn,
         '@/lib/borrower-type': borrowerTypes,
-        '@/lib/counter-session': { verifyCounterToken: token => ({ valid: token === 'fixture-qr', equipmentId }) },
+        '@/lib/counter-session': { verifyCounterToken: (token, id) => token === 'fixture-qr' && equipmentId === id },
         'next/link': Link,
         './loan-form': mockForm('loan'),
         './reservation-form': mockForm('reservation'),

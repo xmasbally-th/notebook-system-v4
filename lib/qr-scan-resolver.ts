@@ -1,28 +1,22 @@
-﻿/**
- * Helper to extract equipment UUID or identifier from a scanned QR text, URL, or Barcode
- */
-export function extractEquipmentIdentifier(scannedText: string): string {
-    if (!scannedText) return ''
-    const clean = scannedText.trim()
+type EquipmentCode = { value: string; isId: boolean }
 
-    // 1. Matches UUID in /eq/<uuid> or /equipment/<uuid>
-    const urlUuidMatch = clean.match(/\/(?:equipment|eq)\/([0-9a-fA-F-]{36})/)
-    if (urlUuidMatch && urlUuidMatch[1]) {
-        return urlUuidMatch[1]
+export const equipmentIdPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
+const equipmentPathPattern = /\/(?:equipment|eq)\/([^/?#]+)(?=[/?#]|$)/
+
+export function parseEquipmentCode(rawCode: unknown): EquipmentCode | null {
+    if (typeof rawCode !== 'string' || rawCode.length > 2048) return null
+    const raw = rawCode.trim()
+    const encoded = raw.match(equipmentPathPattern)?.[1]
+    try {
+        const value = (encoded ? decodeURIComponent(encoded) : raw).trim().replace(/^#\s*/, '')
+        if (!value || value.length > 128) return null
+        return { value, isId: equipmentIdPattern.test(value) }
+    } catch {
+        return null
     }
+}
 
-    // 2. Matches path param in /eq/<id> or /equipment/<id>
-    const pathMatch = clean.match(/\/(?:equipment|eq)\/([^\/\?#]+)/)
-    if (pathMatch && pathMatch[1]) {
-        return decodeURIComponent(pathMatch[1])
-    }
-
-    // 3. Raw UUID string
-    const isUuid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(clean)
-    if (isUuid) {
-        return clean
-    }
-
-    // 4. Return trimmed raw text (e.g. equipment_number like NB-001)
-    return clean
+export function equipmentNumberPattern(code: string, exact: boolean) {
+    const literal = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return exact ? '^' + literal + '$' : literal
 }

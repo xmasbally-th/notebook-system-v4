@@ -1,5 +1,6 @@
 'use server'
 
+import { getAppUrl } from '@/lib/app-url'
 import { createAdminClient } from '@/lib/supabase/server'
 import { requireAdmin } from '@/lib/auth-guard'
 import { sendWeLPRUNotification } from '@/lib/notifications'
@@ -69,7 +70,7 @@ export async function sendEvaluationReminder(loanId: string) {
         // 3. WeLPRU Push Notification if user_id (Student/Staff ID) exists
         const studentWelpruId = profile?.user_id
         if (studentWelpruId) {
-            const appUrl = process.env.NEXT_PUBLIC_APP_URL || ''
+            const appUrl = getAppUrl()
             await sendWeLPRUNotification({
                 userIds: [studentWelpruId],
                 title: 'ประเมินความพึงพอใจการใช้งานอุปกรณ์ ⭐',

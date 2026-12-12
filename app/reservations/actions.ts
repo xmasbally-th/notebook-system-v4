@@ -1,40 +1,21 @@
 'use server'
 
-import { createClient, createAdminClient } from '@/lib/supabase/server'
+import { getAppUrl } from '@/lib/app-url'
+import { createAdminClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { sendDiscordNotification } from '@/lib/notifications'
 import { notifyAndLog } from '@/lib/serverNotify'
-import { formatThaiDate, formatThaiTime, formatThaiDateTime } from '@/lib/formatThaiDate'
+import { formatThaiDate, formatThaiDateTime } from '@/lib/formatThaiDate'
 import { convertReservationSchema, parseReservationFormData } from '@/lib/schemas'
 import { validateBooking, getInitialStatus, isStaffOrAdmin } from '@/lib/domain'
-import { requireApprovedUser, requireStaff } from '@/lib/auth-guard'
+import { requireApprovedBorrower, requireStaff } from '@/lib/auth-guard'
 import type { PickupReservationResult } from '@/supabase/types'
-import { getBookingCapacityError, readBookingPolicy, readPendingEvaluationCount, validateBookingWindow } from '@/lib/domain/borrower-booking-policy'
+import { getBookingCapacityError, checkBookingWindowAndEvaluation } from '@/lib/domain/borrower-booking-policy'
 
 export async function submitReservationRequest(formData: FormData) {
-    // 1. Auth Guard — requires approved user
-    const { user, error: authError } = await requireApprovedUser()
-    if (authError || !user) {
-        return { error: authError || 'กรุณาเข้าสู่ระบบก่อน' }
-    }
+    const { supabase, user, profile, error: authError } = await requireApprovedBorrower()
+    if (!profile) return { error: authError }
 
-    const supabase = await createClient()
-
-    // Fetch extended profile info needed for notifications
-    const { data: profile } = await (supabase as any)
-        .from('profiles')
-        .select('role, first_name, last_name, email, user_type, user_id, departments(name)')
-        .eq('id', user.id)
-        .single()
-
-    if (!profile) {
-        return { error: 'ไม่พบข้อมูลผู้ใช้' }
-    }
-    if (!profile.user_type) {
-        return { error: 'ประเภทผู้ยืมยังไม่ได้รับการอนุมัติ กรุณาติดต่อผู้ดูแลระบบหรือส่งคำขอในหน้าโปรไฟล์' }
-    }
-
-    // 2. Parse & Validate Data with Zod
     const parsed = parseReservationFormData(formData)
     if (!parsed.success) {
         const firstError = parsed.error.issues[0]?.message || 'ข้อมูลไม่ถูกต้อง'
@@ -42,34 +23,23 @@ export async function submitReservationRequest(formData: FormData) {
     }
 
     const { equipmentId, startDate, endDate, pickupTime, returnTime } = parsed.data
-    const policy = await readBookingPolicy(supabase, profile.user_type)
-    if (!policy) return { error: 'ไม่สามารถตรวจสอบการตั้งค่าการจองได้ กรุณาลองใหม่' }
-
-    const window = validateBookingWindow(policy, { kind: 'reservation', startDate, endDate, pickupTime, returnTime })
+    const window = await checkBookingWindowAndEvaluation(supabase, profile, { kind: 'reservation', startDate, endDate, pickupTime, returnTime })
     if (!window.ok) return { error: window.error }
     const { start, end, pickupTime: cleanPickupTime, returnTime: cleanReturnTime, durationDays } = window
 
-    const pendingEvaluations = await readPendingEvaluationCount(supabase, user.id, policy)
-    if (pendingEvaluations === null) return { error: 'ไม่สามารถตรวจสอบแบบประเมินได้ กรุณาลองใหม่' }
-    if (pendingEvaluations > 0) {
-        return { error: `คุณมีรายการยืมอุปกรณ์ที่ส่งคืนแล้วแต่ยังไม่ได้ทำแบบประเมินความพึงพอใจ (${pendingEvaluations} รายการ) กรุณาทำแบบประเมินความพึงพอใจก่อนทำการจองใหม่` }
-    }
-    // 3. Domain Validation (Conflicts)
+    const fullName = `${profile.first_name || ''} ${profile.last_name || ''}`.trim()
+    const dept = profile.departments?.name || '-'
     const validation = await validateBooking({
         userId: user.id,
         equipmentId,
         startDate: start,
         endDate: end,
         bookingType: 'reservation',
-        userRole: (profile.role as any) || 'user'
+        userRole: profile.role
     })
 
     if (!validation.valid) {
         if (validation.errorCode === 'TIME_CONFLICT') {
-            // Anomaly Detection Notification
-            const fullName = `${profile.first_name || ''} ${profile.last_name || ''}`.trim()
-            const dept = profile.departments?.name || '-'
-
             const alertMessage = `
 ⚠️ **แจ้งเตือนการจองซ้ำซ้อน (Anomaly Detected)**
 
@@ -85,11 +55,10 @@ export async function submitReservationRequest(formData: FormData) {
         return { error: validation.error || 'การจองไม่ถูกต้อง' }
     }
 
-    // 4. Create Reservation
     const isSelfAction = isStaffOrAdmin(profile.role)
     const status = getInitialStatus(profile.role)
 
-    const { data: insertedReservation, error } = await (supabase as any)
+    const { data: insertedReservation, error } = await supabase
         .from('reservations')
         .insert({
             user_id: user.id,
@@ -103,7 +72,7 @@ export async function submitReservationRequest(formData: FormData) {
             approved_by: isSelfAction ? user.id : null
         })
         .select('id, equipment(name, equipment_number)')
-        .single()
+        .single<{ id: string; equipment: { name: string; equipment_number: string } | null }>()
 
     if (error) {
         const capacityError = getBookingCapacityError(error)
@@ -115,13 +84,10 @@ export async function submitReservationRequest(formData: FormData) {
         return { error: 'ไม่สามารถสร้างการจองได้' }
     }
 
-    // 5. Notify
     try {
-        const fullName = `${profile.first_name || ''} ${profile.last_name || ''}`.trim()
-        const dept = profile.departments?.name || '-'
         const equipmentName = insertedReservation.equipment?.name || 'ไม่ทราบชื่อ'
         const equipmentNumber = insertedReservation.equipment?.equipment_number || '-'
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+        const appUrl = getAppUrl()
 
         const timePickupStr = cleanPickupTime ? ` เวลา ${cleanPickupTime.slice(0, 5)} น.` : ''
         const timeReturnStr = cleanReturnTime ? ` เวลา ${cleanReturnTime.slice(0, 5)} น.` : ''
@@ -176,13 +142,11 @@ export async function submitReservationRequest(formData: FormData) {
         // Don't fail the request if notification fails
     }
 
-
     revalidatePath('/my-reservations')
     revalidatePath('/equipment')
 
     return { success: true, reservationId: insertedReservation.id }
 }
-
 
 /** Commits a pickup and its notification event in a single transaction. */
 export async function convertReservationToLoanAction(

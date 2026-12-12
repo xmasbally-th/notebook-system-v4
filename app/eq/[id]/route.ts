@@ -1,3 +1,4 @@
+import { equipmentIdPattern, equipmentNumberPattern } from '@/lib/qr-scan-resolver'
 import { NextResponse } from 'next/server'
 import { generateCounterToken } from '@/lib/counter-session'
 import { createAdminClient } from '@/lib/supabase/server'
@@ -14,17 +15,14 @@ export async function GET(
 ) {
     const { id: rawId } = await context.params
     let targetId = rawId.toLowerCase()
-    const isUuid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(rawId)
-
-    if (!isUuid) {
+    if (!equipmentIdPattern.test(rawId)) {
         const code = rawId.trim()
         if (!code || code.length > 128) return new NextResponse('หมายเลขอุปกรณ์ไม่ถูกต้อง', { status: 404 })
-        const literal = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
         const adminClient = createAdminClient()
         const { data, error } = await adminClient
             .from('equipment')
             .select('id')
-            .filter('equipment_number', 'imatch', '^' + literal + '$')
+            .filter('equipment_number', 'imatch', equipmentNumberPattern(code, true))
             .limit(2)
         if (error) return new NextResponse('ค้นหาอุปกรณ์ไม่สำเร็จ กรุณาลองใหม่', { status: 503 })
         if (data.length === 0) return new NextResponse('ไม่พบอุปกรณ์ตามหมายเลขนี้', { status: 404 })
@@ -33,6 +31,7 @@ export async function GET(
     }
 
     const token = generateCounterToken(targetId)
+    if (!token) return new NextResponse('ไม่สามารถยืนยันการสแกนได้ กรุณาติดต่อเจ้าหน้าที่', { status: 503 })
     const destination = `/equipment/${encodeURIComponent(targetId)}?${new URLSearchParams({ mode: 'counter', token })}`
 
     // Keep the browser's host and the Auth cookies attached to that host.
@@ -41,4 +40,3 @@ export async function GET(
         headers: { Location: destination, 'Cache-Control': 'private, no-store' },
     })
 }
-

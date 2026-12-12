@@ -1,3 +1,4 @@
+import { getAppUrl } from '@/lib/app-url'
 import { createAdminClient } from './supabase/server'
 import { formatThaiDate } from './formatThaiDate'
 import { sendDiscordDelivery, sendWelpruDelivery, type NotificationType } from './notifications'
@@ -142,7 +143,7 @@ async function deliver(job: Job, context: MessageContext, config: Awaited<Return
     const defaults = ADMIN_EVENT_DEFAULTS[context.eventKey]
     const title = prefs.admin_welpru_title ?? applyTemplate(defaults?.title || '', context.vars)
     const body = prefs.admin_welpru_body ?? applyTemplate(defaults?.body || '', context.vars)
-    const link = defaults?.link ? `${process.env.NEXT_PUBLIC_APP_URL || ''}${defaults.link}` : undefined
+    const link = defaults?.link ? `${appUrl}${defaults.link}` : undefined
     return title && body ? sendWelpruDelivery(job.recipient, { title, body, link }, apiKey) : true
 }
 
@@ -155,7 +156,7 @@ export async function drainNotificationOutbox() {
     const totals = { claimed: jobs.length, completed: 0, retried: 0, unsettled: 0 }
     if (jobs.length === 0) return totals
 
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+    const appUrl = getAppUrl()
     const config = getConfig(db)
     const contexts = new Map<string, Promise<MessageContext>>()
     await Promise.all(jobs.map(async job => {

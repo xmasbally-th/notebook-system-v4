@@ -210,7 +210,7 @@ export default function LoanRequestsSection({ initialData }: Props) {
         startTransition(async () => {
             try {
                 const result = await approveLoanRequests([req.id])
-                if (result.error) {
+                if (!result.success) {
                     toast.error(result.error)
                 } else {
                     toast.success(`อนุมัติและส่งมอบ ${eqName} สำเร็จ`)
@@ -239,8 +239,8 @@ export default function LoanRequestsSection({ initialData }: Props) {
         setProcessingId(id)
         startTransition(async () => {
             try {
-                const result = await rejectLoanRequests([id])
-                if (result.error) {
+                const result = await rejectLoanRequests([id], rejectReason)
+                if (!result.success) {
                     toast.error(result.error)
                 } else {
                     toast.success('ปฏิเสธคำขอยืมเรียบร้อยแล้ว')
@@ -264,7 +264,7 @@ export default function LoanRequestsSection({ initialData }: Props) {
         startTransition(async () => {
             const fn = action === 'approved' ? approveLoanRequests : rejectLoanRequests
             const result = await fn(selectedIds)
-            if (result.error) {
+            if (!result.success) {
                 toast.error(result.error)
             } else {
                 const updatedIds = new Set(result.updatedIds)
@@ -802,6 +802,7 @@ export default function LoanRequestsSection({ initialData }: Props) {
                             </label>
                             <textarea
                                 rows={3}
+                                maxLength={500}
                                 value={rejectReason}
                                 onChange={(e) => setRejectReason(e.target.value)}
                                 placeholder="เช่น อุปกรณ์ต้องส่งซ่อมบำรุง, ผู้ยืมไม่มารับตามเวลาที่กำหนด..."
