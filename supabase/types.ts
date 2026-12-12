@@ -444,6 +444,10 @@ export interface Database {
             }
         }
         Functions: {
+            approve_staff_loan_with_audit: {
+                Args: { p_loan_id: string }
+                Returns: boolean
+            }
             close_user_account: {
                 Args: { p_user_id: string; p_actor_id: string }
                 Returns: boolean

@@ -6,6 +6,13 @@ import { notifyAndLog } from '@/lib/serverNotify'
 import { loanActionSchema, rejectLoanSchema } from '@/lib/schemas'
 import { requireStaff } from '@/lib/auth-guard'
 import { getBookingConflictDetails } from '@/lib/domain'
+import type { Database } from '@/supabase/types'
+
+type ApprovalLoan = Pick<Database['public']['Tables']['loanRequests']['Row'],
+    'user_id' | 'equipment_id' | 'start_date' | 'end_date' | 'status'> & {
+    equipment: Pick<Database['public']['Tables']['equipment']['Row'], 'name' | 'equipment_number'> | null
+    profiles: Pick<Database['public']['Tables']['profiles']['Row'], 'status' | 'first_name' | 'last_name' | 'user_id'> | null
+}
 
 export async function approveLoan(loanId: string) {
     // Validate input with Zod
@@ -29,9 +36,10 @@ export async function approveLoan(loanId: string) {
         console.log('[approveLoan] Fetching loan details for validation...')
         const { data: loanToValidate, error: fetchError } = await supabase
             .from('loanRequests')
-            .select('user_id, equipment_id, start_date, end_date, status')
+            .select('user_id, equipment_id, start_date, end_date, status, equipment(name, equipment_number), profiles!fk_loanrequests_profiles(status, first_name, last_name, user_id)')
             .eq('id', loanId)
             .single()
+            .overrideTypes<ApprovalLoan, { merge: false }>()
 
         if (fetchError || !loanToValidate) {
             console.error('[approveLoan] Loan fetch error:', fetchError)
@@ -44,13 +52,8 @@ export async function approveLoan(loanId: string) {
             throw new Error(`คำขอนี้ไม่อยู่ในสถานะรออนุมัติ (สถานะ: ${loanToValidate.status})`)
         }
 
-        const { data: borrower, error: borrowerError } = await supabase
-            .from('profiles')
-            .select('status')
-            .eq('id', loanToValidate.user_id)
-            .maybeSingle()
-
-        if (borrowerError || borrower?.status !== 'approved') {
+        const borrower = loanToValidate.profiles
+        if (borrower?.status !== 'approved') {
             return { success: false, error: 'กรุณาตรวจสอบว่าบัญชีผู้ยืมได้รับการอนุมัติก่อนอนุมัติคำขอยืม' }
         }
 
@@ -88,64 +91,41 @@ export async function approveLoan(loanId: string) {
             }
         }
 
-        // 3. Update loan status
+        // 3. Update the loan and record the staff audit together.
         console.log('[approveLoan] Updating loan status...')
-        const { data: loan, error } = await supabase
-            .from('loanRequests')
-            .update({
-                status: 'approved',
-                updated_at: new Date().toISOString()
-            })
-            .eq('id', loanId)
-            .eq('status', 'pending')
-            // Select relations for notification message
-            .select('*, equipment(name, equipment_number), profiles!fk_loanrequests_profiles(first_name, last_name, user_id)')
-            .maybeSingle()
+        const { data: approved, error } = await supabase.rpc('approve_staff_loan_with_audit', { p_loan_id: loanId })
 
         if (error) {
             console.error('[approveLoan] Update error:', error)
             throw new Error(`Failed to approve loan: ${error.message}`)
         }
-        if (!loan) {
+        if (!approved) {
             return { success: false, error: 'คำขอนี้ถูกดำเนินการแล้ว กรุณาโหลดข้อมูลใหม่' }
         }
 
-        console.log('[approveLoan] Loan updated successfully:', loan.id)
+        console.log('[approveLoan] Loan updated successfully:', loanId)
 
-        // 3. Notify + Log (parallel: Discord + WeLPRU + Activity Log)
-        const equipmentName = loan.equipment?.name || 'Unknown Equipment'
-        const equipmentNumber = loan.equipment?.equipment_number || 'No Number'
-        const borrowerName = `${loan.profiles?.first_name || ''} ${loan.profiles?.last_name || ''}`.trim() || 'Unknown User'
-        const studentWelpruId = (loan.profiles as any)?.user_id
+        // 4. Notify after the approval commits.
+        const equipmentName = loanToValidate.equipment?.name || 'Unknown Equipment'
+        const equipmentNumber = loanToValidate.equipment?.equipment_number || 'No Number'
+        const borrowerName = `${borrower.first_name || ''} ${borrower.last_name || ''}`.trim() || 'Unknown User'
+        const studentWelpruId = borrower.user_id
         const appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
 
-        console.log('[approveLoan] Sending notifications + logging activity...')
+        console.log('[approveLoan] Sending notifications...')
         await notifyAndLog({
             eventKey: 'loan_approved',
             discordMessage:
                 `✅ **อนุมัติคำขอยืม (Approved)**\n\n` +
                 `📦 **อุปกรณ์:** ${equipmentName} (${equipmentNumber})\n` +
                 `👤 **ผู้ยืม:** ${borrowerName}\n` +
-                `📅 **วันที่:** ${new Date(loan.start_date).toLocaleDateString('th-TH')} - ${new Date(loan.end_date).toLocaleDateString('th-TH')}\n` +
+                `📅 **วันที่:** ${startDate.toLocaleDateString('th-TH')} - ${endDate.toLocaleDateString('th-TH')}\n` +
                 `👮 **อนุมัติโดย:** Staff\n` +
                 `🔗 [ดูรายการยืมของฉัน](${appUrl}/my-loans)`,
             discordType: 'loan',
             welpruUserIds: studentWelpruId ? [studentWelpruId] : [],
             welpruVariables: { equipment: equipmentName, borrower: borrowerName },
             welpruLink: `${appUrl}/my-loans`,
-            activity: {
-                staffId: user.id,
-                staffRole: profile.role as 'staff' | 'admin',
-                actionType: 'approve_loan',
-                targetType: 'loan',
-                targetId: loanId,
-                targetUserId: loan.user_id,
-                isSelfAction: loan.user_id === user.id,
-                details: {
-                    equipment_name: equipmentName,
-                    equipment_number: equipmentNumber,
-                },
-            },
         })
 
         // 5. Revalidate paths
