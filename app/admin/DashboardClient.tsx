@@ -217,7 +217,8 @@ export default function DashboardClient({ initialData }: DashboardClientProps) {
     const equipmentPieData = [
         { name: 'พร้อมใช้งาน', value: stats.equipmentAvailable, color: STATUS_COLORS.available },
         { name: 'กำลังถูกยืม', value: stats.equipmentBorrowed, color: STATUS_COLORS.borrowed },
-        { name: 'ซ่อมบำรุง/ปลดระวาง', value: stats.equipmentMaintenance, color: STATUS_COLORS.maintenance }
+        { name: 'ซ่อมบำรุง/ปลดระวาง', value: stats.equipmentMaintenance, color: STATUS_COLORS.maintenance },
+        { name: 'สถานะอื่นหรือปิดใช้งาน', value: stats.equipment - stats.equipmentAvailable - stats.equipmentBorrowed - stats.equipmentMaintenance, color: '#94A3B8' }
     ].filter(d => d.value > 0)
 
     const categoryBarData = equipmentCategories.map(cat => ({
@@ -749,7 +750,7 @@ export default function DashboardClient({ initialData }: DashboardClientProps) {
                             />
                         </div>
                         <p className="text-[10px] text-blue-600 dark:text-blue-400 text-right">
-                            อนุมัติแล้ว {stats.totalUsers - stats.pendingUsers} • รออนุมัติ {stats.pendingUsers}
+                            รออนุมัติบัญชี {stats.pendingUsers} • <Link href="/admin/users?view=borrower-types" className="underline">รอตรวจประเภท {stats.pendingTypes}</Link>
                         </p>
                     </div>
                 </div>

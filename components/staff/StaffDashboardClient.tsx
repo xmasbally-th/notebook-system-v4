@@ -64,8 +64,11 @@ function getEquipmentItemBadge(status: string) {
             return <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-full bg-amber-100 text-amber-700 border border-amber-200">ซ่อมบำรุง</span>
         case 'retired':
             return <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-600 border border-gray-200">ปลดระวาง</span>
-        default:
+        case 'ready':
+        case 'active':
             return <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-700 border border-green-200">ว่าง (พร้อมยืม)</span>
+        default:
+            return <span className="text-xs text-slate-600 dark:text-slate-300">ไม่พร้อมยืม</span>
     }
 }
 
@@ -294,7 +297,7 @@ export default function StaffDashboardClient({
             (item.current_borrower?.name || '').toLowerCase().includes(searchInventory.toLowerCase())
 
         if (inventoryFilter === 'borrowed') return matchesSearch && item.status === 'borrowed'
-        if (inventoryFilter === 'available') return matchesSearch && (item.status === 'ready' || item.status === 'active' || item.status === 'available')
+        if (inventoryFilter === 'available') return matchesSearch && (item.status === 'ready' || item.status === 'active')
         if (inventoryFilter === 'maintenance') return matchesSearch && (item.status === 'maintenance' || item.status === 'retired')
         return matchesSearch
     })

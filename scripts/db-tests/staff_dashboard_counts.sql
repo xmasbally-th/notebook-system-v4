@@ -1,3 +1,4 @@
+-- Frozen date-only contract for the rollback app. C uses dashboard_activity (dashboard_bangkok.sql).
 -- Run as postgres on a disposable local database. Fixture changes roll back.
 \set ON_ERROR_STOP on
 BEGIN;

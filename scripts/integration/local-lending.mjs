@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { parseEnv } from 'node:util';
-import { fixtureOrigin, loadFixture, requestWorker, signIn, uuidPattern, workerOrigin } from './local-fixture.mjs';
+import { fixtureOrigin, loadFixture, requestApp, signIn, uuidPattern, appOrigin } from './local-fixture.mjs';
 
 const [fixturePath, metadataPath, ...flags] = process.argv.slice(2);
 if (!fixturePath || !metadataPath || flags.some(flag => !['--outbox', '--special', '--state-transitions', '--counter', '--retirement', '--admin-stale'].includes(flag))) {
@@ -21,10 +20,10 @@ const eventIds = [];
 const dispatcherPath = '/api/internal/notification-outbox';
 let dispatcherSecret;
 if (expectsOutbox) {
-    const vars = parseEnv(readFileSync(new URL('../../.dev.vars', import.meta.url), 'utf8'));
-    assert.ok(vars.NEXT_PUBLIC_SUPABASE_URL === fixtureOrigin && vars.NEXT_PUBLIC_APP_URL === workerOrigin,
-        'Only use the local Worker fixture bindings');
-    assert.ok(vars.NOTIFICATION_OUTBOX_SECRET, 'Configure a local NOTIFICATION_OUTBOX_SECRET in .dev.vars');
+    const vars = process.env;
+    assert.ok(vars.NEXT_PUBLIC_SUPABASE_URL === fixtureOrigin && vars.NEXT_PUBLIC_APP_URL === appOrigin,
+        'Only use the local Next.js fixture bindings');
+    assert.ok(vars.NOTIFICATION_OUTBOX_SECRET, 'Configure a local NOTIFICATION_OUTBOX_SECRET');
     dispatcherSecret = vars.NOTIFICATION_OUTBOX_SECRET;
 }
 
@@ -57,14 +56,14 @@ function actionId(path, name) {
 }
 
 async function invoke(path, name, cookie, args, expectSuccess = true) {
-    const response = await requestWorker(path, {
+    const response = await requestApp(path, {
         cookie,
         method: 'POST',
         headers: {
             accept: 'text/x-component',
             'content-type': 'text/plain;charset=UTF-8',
             'next-action': actionId(path, name),
-            origin: workerOrigin,
+            origin: appOrigin,
         },
         body: JSON.stringify(args),
     });
@@ -279,7 +278,7 @@ if (expectsOutbox) {
         ['POST', { authorization: 'Bearer invalid-local-test-secret' }, 401],
         ['GET', { authorization: `Bearer ${dispatcherSecret}` }, 405],
     ]) {
-        const response = await requestWorker(dispatcherPath, { method, headers });
+        const response = await requestApp(dispatcherPath, { method, headers });
         assert.equal(response.status, status, `Outbox dispatcher ${method}`);
     }
     console.log('PASS notification outbox rejects missing/wrong secret and GET');
@@ -289,7 +288,7 @@ if (expectsOutbox) {
         'New fixture delivery state changed before authorized dispatch');
     let settled = false;
     for (let batch = 0; batch < 10; batch++) {
-        const response = await requestWorker(dispatcherPath, {
+        const response = await requestApp(dispatcherPath, {
             method: 'POST',
             headers: { authorization: `Bearer ${dispatcherSecret}` },
         });
@@ -333,7 +332,7 @@ if (flags.includes('--retirement')) {
     const equipmentId = await seedEquipment('retirement');
     const list = '/admin/equipment';
     const edit = list + '/' + equipmentId;
-    const staffPage = await requestWorker(list, { cookie: staff });
+    const staffPage = await requestApp(list, { cookie: staff });
     assert.equal(staffPage.status, 307, 'Staff cannot access the Admin equipment page');
     await invoke(list, 'deleteEquipmentAction', admin, [equipmentId]);
     await invoke(list, 'deleteEquipmentAction', admin, [equipmentId]);

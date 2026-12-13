@@ -1,16 +1,16 @@
-import { createClient } from '@/lib/supabase/server'
 import StaffPageHeader from '@/components/staff/StaffPageHeader'
 import StaffDashboardClient from '@/components/staff/StaffDashboardClient'
 import StaffDashboardSkeleton from '@/components/staff/StaffDashboardSkeleton'
-import { getStaffDashboardStats, getRecentActivity, getEquipmentInventorySummary, getStaffActionQueues } from '@/lib/data/staff-dashboard'
+import { getDashboardActivity } from '@/lib/data/dashboard-activity'
+import { getRecentActivity, getEquipmentInventorySummary, getStaffActionQueues } from '@/lib/data/staff-dashboard'
 import { Suspense } from 'react'
 
 export const dynamic = 'force-dynamic'
 
 // Create a component that fetches and renders the dashboard data
 async function StaffDashboardData() {
-    const [stats, recentActivity, inventorySummary, actionQueues] = await Promise.all([
-        getStaffDashboardStats(),
+    const [{ overdueLoans, ...stats }, recentActivity, inventorySummary, queues] = await Promise.all([
+        getDashboardActivity(),
         getRecentActivity(),
         getEquipmentInventorySummary(),
         getStaffActionQueues(),
@@ -21,7 +21,7 @@ async function StaffDashboardData() {
             stats={stats}
             recentActivity={recentActivity}
             inventorySummary={inventorySummary}
-            actionQueues={actionQueues}
+            actionQueues={{ ...queues, overdueLoans }}
         />
     )
 }

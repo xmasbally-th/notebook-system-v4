@@ -58,6 +58,7 @@ function createFixture(role, status = 'approved') {
     }
     const server = { createClient: async () => client }
     const imports = {
+        'next/server': { after: task => task() },
         '@/lib/supabase/server': server,
         '@/lib/auth-guard': loadGuard({ '@/lib/supabase/server': server }),
         '@/lib/schemas/loanSchema': schemas,

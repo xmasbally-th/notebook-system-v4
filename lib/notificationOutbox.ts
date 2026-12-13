@@ -147,10 +147,11 @@ async function deliver(job: Job, context: MessageContext, config: Awaited<Return
     return title && body ? sendWelpruDelivery(job.recipient, { title, body, link }, apiKey) : true
 }
 
+export const DELIVERY_BATCH_SIZE = 5
+
 export async function drainNotificationOutbox() {
     const db = createAdminClient()
-    // Five distinct events fit within the 50-subrequest limit on Workers Free.
-    const { data, error } = await db.rpc('claim_notification_deliveries', { p_limit: 5 }).abortSignal(timeout())
+    const { data, error } = await db.rpc('claim_notification_deliveries', { p_limit: DELIVERY_BATCH_SIZE }).abortSignal(timeout())
     if (error || !data) throw new Error('Unable to claim notification deliveries')
     const jobs = data as Job[]
     const totals = { claimed: jobs.length, completed: 0, retried: 0, unsettled: 0 }

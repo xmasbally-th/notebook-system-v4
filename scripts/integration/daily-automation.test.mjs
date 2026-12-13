@@ -70,26 +70,12 @@ test('daily route reports partial automation failure as unsuccessful', async () 
     assert.deepEqual(await result.json(), { success: false })
 })
 
-test('Worker schedules the daily job separately from notification outbox dispatch', async () => {
-    const calls = []
-    const worker = load('custom-worker.ts', { './.open-next/worker.js': {
-        default: {
-            fetch: async request => {
-                const path = new URL(request.url).pathname
-                calls.push([path, request.method, request.headers.get('authorization')])
-                return Response.json(path === '/api/cron/daily-tasks' ? { success: true } : { unsettled: 0 })
-            },
-        },
-    } }).default
-    const env = { CRON_SECRET: cronSecret, NOTIFICATION_OUTBOX_SECRET: outboxSecret }
-    await worker.scheduled({ cron: '* * * * *' }, env, {})
-    await worker.scheduled({ cron: '30 1 * * *' }, env, {})
-    assert.deepEqual(calls, [
-        ['/api/internal/notification-outbox', 'POST', 'Bearer ' + outboxSecret],
-        ['/api/cron/daily-tasks', 'POST', 'Bearer ' + cronSecret],
+test('Vercel config schedules the two authenticated GET handlers independently', () => {
+    const config = JSON.parse(readFileSync(new URL('../../vercel.json', import.meta.url), 'utf8'))
+    assert.deepEqual(config.crons, [
+        { path: '/api/cron/daily-tasks', schedule: '30 1 * * *' },
+        { path: '/api/cron/notification-outbox', schedule: '0 11 * * *' },
     ])
-    await assert.rejects(worker.scheduled({ cron: '30 1 * * *' }, { NOTIFICATION_OUTBOX_SECRET: outboxSecret }, {}))
-    assert.equal(calls.length, 2)
 })
 
 test('a manual daily job requires approved administrator authorization', async () => {
@@ -352,7 +338,7 @@ test('Vercel GET and internal POST use separate credentials and do not dispatch 
     let calls = 0
     const imports = {
         'next/server': {},
-        '@/lib/notificationOutbox': { drainNotificationOutbox: async () => ({ unsettled: 0, claimed: ++calls }) },
+        '@/lib/notificationOutbox': { DELIVERY_BATCH_SIZE: 5, drainNotificationOutbox: async () => ({ completed: 1, retried: 0, unsettled: 0, claimed: ++calls }) },
     }
     const env = { CRON_SECRET: cronSecret, NOTIFICATION_OUTBOX_SECRET: outboxSecret }
     for (const [path, method, expected, wrong] of [
@@ -386,4 +372,43 @@ test('delivery runs after the Vercel response and scheduler failures leave the t
     assert.equal(calls, 1)
     imports['next/server'].after = () => { throw Error('unavailable') }
     assert.doesNotThrow(() => queue.scheduleOutboxDelivery())
+})
+
+test('cron drains 12 due deliveries, limits a backlog, and stops on provider backoff', async () => {
+    const file = 'app/api/cron/notification-outbox/route.ts'
+    for (const [pending, fail, expected] of [[12, false, 12], [55, false, 50], [12, true, 5]]) {
+        let left = pending
+        const route = load(file, {
+            'next/server': {},
+            '@/lib/notificationOutbox': {
+                DELIVERY_BATCH_SIZE: 5,
+                drainNotificationOutbox: async () => {
+                    const claimed = Math.min(left, 5)
+                    left -= claimed
+                    return { claimed, completed: fail ? 0 : claimed, retried: fail ? claimed : 0, unsettled: 0 }
+                },
+            },
+        }, { CRON_SECRET: cronSecret })
+        const response = await route.GET(request('GET', cronSecret))
+        assert.deepEqual(await response.json(), {
+            claimed: expected, completed: fail ? 0 : expected, retried: fail ? expected : 0, unsettled: 0,
+        })
+        assert.equal(left, pending - expected)
+    }
+})
+test('shared job secrets disable the handlers', () => {
+    const { authorizeJob } = load('lib/cron/authorize.ts', {}, {
+        CRON_SECRET: cronSecret, NOTIFICATION_OUTBOX_SECRET: cronSecret,
+    })
+    assert.equal(authorizeJob(request('GET', cronSecret), cronSecret).status, 503)
+})
+
+test('inventory and overdue lists follow the actual row cap and surface page failures', async () => {
+    const { readAllPages } = load('lib/data/read-all-pages.ts', {})
+    const input = Array.from({ length: 1107 }, (_, i) => i)
+    assert.deepEqual(await readAllPages(async (from, to) => ({
+        data: input.slice(from, Math.min(from + 317, to + 1)), count: input.length, error: null,
+    })), input)
+    await assert.rejects(readAllPages(async () => ({ error: Error('query failed') })), /query failed/)
+    await assert.rejects(readAllPages(async () => ({ data: [], count: 1 })), /Incomplete/)
 })

@@ -1,3 +1,4 @@
+import { after } from 'next/server'
 import { refreshLoans } from './refresh'
 import { requireStaff } from '@/lib/auth-guard'
 import { bulkLoanActionSchema, bulkRejectLoanSchema } from '@/lib/schemas/loanSchema'
@@ -21,9 +22,18 @@ async function commitDecision(auth: Operator, args: DecisionRpc['Args']) {
     }
     if (!Array.isArray(data) || !data.length) return { error: stale }
 
-    await Promise.allSettled(data.map(loan =>
-        notifyLoanDecision(loan, auth.profile.role, args.p_decision, args.p_reason ?? undefined)
-    ))
+    // Commit and audit are already durable. Keep provider latency out of the handoff.
+    const notify = async () => {
+        const results = await Promise.allSettled(data.map(loan =>
+            notifyLoanDecision(loan, auth.profile.role, args.p_decision, args.p_reason ?? undefined)
+        ))
+        if (results.some(item => item.status === 'rejected')) console.error('[decideLoans] Notification failed')
+    }
+    try {
+        after(notify)
+    } catch {
+        await notify()
+    }
     return { success: true, count: data.length, updatedIds: data.map(loan => loan.loan_id) } as const
 }
 

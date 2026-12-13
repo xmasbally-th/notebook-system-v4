@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import { drainNotificationOutbox } from '@/lib/notificationOutbox'
+import { DELIVERY_BATCH_SIZE, drainNotificationOutbox } from '@/lib/notificationOutbox'
 import { authorizeJob } from '@/lib/cron/authorize'
 
 export async function handleOutbox(request: Request, secret: string | undefined) {
@@ -7,7 +7,17 @@ export async function handleOutbox(request: Request, secret: string | undefined)
     if (denied) return denied
 
     try {
-        const result = await drainNotificationOutbox()
+        const result = { claimed: 0, completed: 0, retried: 0, unsettled: 0 }
+        // Cap work per invocation. Do not start another batch near the route's 60 s limit.
+        const until = Date.now() + 12_000
+        for (let batch = 0; batch < 10; batch++) {
+            const next = await drainNotificationOutbox()
+            result.claimed += next.claimed
+            result.completed += next.completed
+            result.retried += next.retried
+            result.unsettled += next.unsettled
+            if (next.claimed !== DELIVERY_BATCH_SIZE || next.unsettled || next.retried || Date.now() >= until) break
+        }
         return Response.json(result, { status: result.unsettled ? 503 : 200 })
     } catch {
         console.error('[notification-outbox] Unable to drain queue')
@@ -15,7 +25,7 @@ export async function handleOutbox(request: Request, secret: string | undefined)
     }
 }
 
-// Workers already has a minute timer. Vercel can deliver after the user receives the response.
+// Keep interactive requests to one batch. Cron can pick up any remaining work.
 export function scheduleOutboxDelivery() {
     if (process.env.VERCEL !== '1') return
     try {

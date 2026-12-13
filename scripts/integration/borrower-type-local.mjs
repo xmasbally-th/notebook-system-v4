@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createClient } from '@supabase/supabase-js';
-import { fixtureOrigin, loadFixture, requestWorker, signIn, workerOrigin } from './local-fixture.mjs';
+import { fixtureOrigin, loadFixture, requestApp, signIn, appOrigin } from './local-fixture.mjs';
 
 const [fixturePath, metadataPath] = process.argv.slice(2);
 assert.ok(fixturePath && metadataPath, 'Provide the dedicated local fixture and status files');
@@ -65,10 +65,10 @@ function actionId(path, name) {
     return matches[0][0];
 }
 async function invoke(path, name, cookie, args, success) {
-    const response = await requestWorker(path, {
+    const response = await requestApp(path, {
         cookie, method: 'POST', headers: {
             accept: 'text/x-component', 'content-type': 'text/plain;charset=UTF-8',
-            'next-action': actionId(path, name), origin: workerOrigin,
+            'next-action': actionId(path, name), origin: appOrigin,
         }, body: JSON.stringify(args),
     });
     assert.equal(response.status, 200, `${name} via ${path}`);

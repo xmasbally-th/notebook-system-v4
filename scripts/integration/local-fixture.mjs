@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServerClient } from '@supabase/ssr';
 
 export const fixtureOrigin = 'http://127.0.0.1:55421';
-export const workerOrigin = 'http://127.0.0.1:5013';
+export const appOrigin = 'http://127.0.0.1:5013';
 export const uuidPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 export function loadFixture(fixturePath) {
@@ -33,8 +33,8 @@ export async function signIn(fixture, role) {
     return [...cookies].map(([name, value]) => `${name}=${value}`).join('; ');
 }
 
-export function requestWorker(path, { cookie, ...options } = {}) {
-    return fetch(workerOrigin + path, {
+export function requestApp(path, { cookie, ...options } = {}) {
+    return fetch(appOrigin + path, {
         ...options,
         headers: { ...(cookie && { cookie }), ...options.headers },
         redirect: 'manual',

@@ -88,7 +88,7 @@ BEGIN
     ASSERT (SELECT count(*) = 1 FROM public.decide_pending_loans(ARRAY[approved_id, approved_id], 'approved', 'admin'));
     ASSERT (SELECT array_agg(loan_id) = ARRAY[rejected_id]
         FROM public.decide_pending_loans(ARRAY[approved_id, rejected_id], 'rejected', 'admin', '  needs repair  '));
-    ASSERT (SELECT rejection_reason = 'needs repair' AND status = 'rejected' FROM public."loanRequests" WHERE id = rejected_id);
+    ASSERT (SELECT rejection_reason = 'needs repair' AND status = 'rejected' AND approved_by IS NULL AND rejected_by=admin_id FROM public."loanRequests" WHERE id = rejected_id);
     ASSERT (SELECT count(*) = 1 FROM public.staff_activity_log
         WHERE target_id = rejected_id::text AND action_type = 'reject_loan'
           AND details->>'reason' = 'needs repair' AND staff_role = 'admin');
@@ -129,13 +129,20 @@ BEGIN
     END;
     RESET ROLE;
 
-    ASSERT (SELECT l.status='approved' AND l.approved_by=staff_id AND e.status='borrowed'
+    ASSERT (SELECT l.status='approved' AND l.approved_by=staff_id AND l.rejected_by IS NULL AND e.status='borrowed'
             FROM public."loanRequests" l JOIN public.equipment e ON e.id=l.equipment_id WHERE l.id=first_loan);
     ASSERT (SELECT count(*)=1 FROM public.staff_activity_log a JOIN public."loanRequests" l ON l.id::text=a.target_id
             WHERE l.id=first_loan AND a.action_type='approve_loan' AND a.staff_id=l.approved_by AND a.target_user_id=borrower_id);
     ASSERT (SELECT l.status='pending' AND l.approved_by IS NULL AND e.status::text=original_status
             FROM public."loanRequests" l JOIN public.equipment e ON e.id=l.equipment_id WHERE l.id=declined_audit);
     ASSERT NOT EXISTS (SELECT FROM public.staff_activity_log WHERE target_id=declined_audit::text);
+
+    ALTER TABLE public.staff_activity_log DROP CONSTRAINT staff_approval_audit_fixture;
+    SET LOCAL ROLE authenticated;
+    PERFORM public.decide_pending_loans(ARRAY[declined_audit], 'rejected', 'staff', 'staff review');
+    ASSERT (SELECT count(*)=1 FROM public.staff_activity_log a JOIN public."loanRequests" l ON l.id::text=a.target_id
+            WHERE l.id=declined_audit AND a.action_type='reject_loan' AND a.staff_id=l.rejected_by
+                AND l.rejected_by=auth.uid() AND l.approved_by IS NULL);
 END;
 $$;
 

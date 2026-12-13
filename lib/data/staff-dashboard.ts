@@ -1,18 +1,8 @@
 import { createClient } from '@/lib/supabase/server'
-import type { Database } from '@/supabase/types'
+import { readAllPages } from './read-all-pages'
+import type { DashboardActivity } from './dashboard-activity'
 
-type StaffDashboardCounts = Database['public']['Functions']['get_staff_dashboard_counts']['Returns'][number]
-
-export interface StaffDashboardStats {
-    pending: number
-    approved: number
-    overdue: number
-    total: number
-    pendingReservations: number
-    todayBorrowed: number
-    todayReturned: number
-    todayDue: number
-}
+export type StaffDashboardStats = Omit<DashboardActivity, 'overdueLoans'>
 
 export interface RecentActivityItem {
     id: string
@@ -96,73 +86,12 @@ export interface TodayReservationQueueItem {
     } | null
 }
 
-export interface OverdueLoanQueueItem {
-    id: string
-    start_date: string
-    end_date: string
-    days_overdue: number
-    profiles: {
-        id: string
-        first_name: string | null
-        last_name: string | null
-        phone_number: string | null
-        email: string | null
-        user_id: string | null
-    } | null
-    equipment: {
-        id: string
-        name: string | null
-        equipment_number: string | null
-    } | null
-}
+export type OverdueLoanQueueItem = DashboardActivity['overdueLoans'][number]
 
 export interface StaffActionQueues {
     pendingLoans: PendingLoanQueueItem[]
     todayReservations: TodayReservationQueueItem[]
     overdueLoans: OverdueLoanQueueItem[]
-}
-
-/**
- * Fetch the staff dashboard counts from a single database snapshot.
- */
-export async function getStaffDashboardStats(): Promise<StaffDashboardStats> {
-    try {
-        const supabase = await createClient()
-        const utcDay = new Date().toISOString().slice(0, 10)
-        const { data, error } = await supabase
-            .rpc('get_staff_dashboard_counts', { p_utc_day: utcDay })
-            .single()
-            .overrideTypes<StaffDashboardCounts, { merge: false }>()
-
-        if (error) throw error
-        if (!data) throw new Error('Staff dashboard counts were empty')
-
-        return {
-            total: data.total,
-            pending: data.pending,
-            approved: data.approved,
-            overdue: data.overdue,
-            pendingReservations: data.pending_reservations,
-            todayBorrowed: data.today_borrowed,
-            todayReturned: data.today_returned,
-            todayDue: data.today_due,
-        }
-    } catch (e: any) {
-        if (e?.digest === 'DYNAMIC_SERVER_USAGE') {
-            throw e
-        }
-        console.error('[getStaffDashboardStats] Error:', e)
-        return {
-            pending: 0,
-            approved: 0,
-            overdue: 0,
-            total: 0,
-            pendingReservations: 0,
-            todayBorrowed: 0,
-            todayReturned: 0,
-            todayDue: 0
-        }
-    }
 }
 
 /**
@@ -189,78 +118,58 @@ export async function getRecentActivity(): Promise<RecentActivityItem[]> {
  * Fetch detailed equipment inventory status breakdown (borrowed, remaining, which items).
  */
 export async function getEquipmentInventorySummary(): Promise<EquipmentInventorySummary> {
-    try {
-        const supabase = await createClient()
+    const supabase = await createClient()
 
-        // Fetch equipment & active loans
-        const [equipmentRes, activeLoansRes] = await Promise.all([
-            supabase
-                .from('equipment')
-                .select('id, name, equipment_number, status, equipment_types(name)')
-                .order('equipment_number', { ascending: true }),
-            supabase
-                .from('loanRequests')
-                .select('equipment_id, end_date, profiles!fk_loanrequests_profiles(first_name, last_name)')
-                .eq('status', 'approved')
-        ])
+    const [equipmentList, activeLoans] = await Promise.all([
+        readAllPages((from, to) => supabase.from('equipment')
+            .select('id, name, equipment_number, status, is_active, equipment_types(name)', { count: 'exact' })
+            .order('equipment_number').order('id').range(from, to)),
+        readAllPages((from, to) => supabase.from('loanRequests')
+            .select('equipment_id, end_date, profiles!fk_loanrequests_profiles(first_name, last_name)', { count: 'exact' })
+            .eq('status', 'approved').order('id').range(from, to)),
+    ])
 
-        const equipmentList = equipmentRes.data || []
-        const activeLoans = activeLoansRes.data || []
-
-        const activeLoansMap = new Map()
-        activeLoans.forEach((loan: any) => {
-            const borrowerName = `${loan.profiles?.first_name || ''} ${loan.profiles?.last_name || ''}`.trim()
-            activeLoansMap.set(loan.equipment_id, {
-                name: borrowerName || 'ผู้ใช้',
-                end_date: loan.end_date
-            })
+    const activeLoansMap = new Map()
+    activeLoans.forEach((loan: any) => {
+        const borrowerName = `${loan.profiles?.first_name || ''} ${loan.profiles?.last_name || ''}`.trim()
+        activeLoansMap.set(loan.equipment_id, {
+            name: borrowerName || 'ผู้ใช้',
+            end_date: loan.end_date
         })
+    })
 
-        let borrowedCount = 0
-        let availableCount = 0
-        let maintenanceCount = 0
+    let borrowedCount = 0
+    let availableCount = 0
+    let maintenanceCount = 0
 
-        const items: EquipmentInventoryItem[] = equipmentList.map((item: any) => {
-            const isBorrowed = item.status === 'borrowed' || activeLoansMap.has(item.id)
-            const currentBorrower = activeLoansMap.get(item.id) || null
+    const items: EquipmentInventoryItem[] = equipmentList.map((item: any) => {
+        const isBorrowed = item.status === 'borrowed' || activeLoansMap.has(item.id)
+        const currentBorrower = activeLoansMap.get(item.id) || null
 
-            if (isBorrowed) {
-                borrowedCount++
-            } else if (item.status === 'maintenance' || item.status === 'retired') {
-                maintenanceCount++
-            } else {
-                availableCount++
-            }
-
-            return {
-                id: item.id,
-                name: item.name,
-                equipment_number: item.equipment_number || '-',
-                status: isBorrowed ? 'borrowed' : item.status,
-                category_name: item.equipment_types?.name || 'ทั่วไป',
-                current_borrower: currentBorrower
-            }
-        })
+        if (isBorrowed) {
+            borrowedCount++
+        } else if (item.status === 'maintenance' || item.status === 'retired') {
+            maintenanceCount++
+        } else if (item.is_active !== false && ['ready', 'active'].includes(item.status)) {
+            availableCount++
+        }
 
         return {
-            total: items.length,
-            borrowedCount,
-            availableCount,
-            maintenanceCount,
-            items
+            id: item.id,
+            name: item.name,
+            equipment_number: item.equipment_number || '-',
+            status: isBorrowed ? 'borrowed' : item.is_active === false && ['ready', 'active'].includes(item.status) ? 'inactive' : item.status,
+            category_name: item.equipment_types?.name || 'ทั่วไป',
+            current_borrower: currentBorrower
         }
-    } catch (e: any) {
-        if (e?.digest === 'DYNAMIC_SERVER_USAGE') {
-            throw e
-        }
-        console.error('[getEquipmentInventorySummary] Error:', e)
-        return {
-            total: 0,
-            borrowedCount: 0,
-            availableCount: 0,
-            maintenanceCount: 0,
-            items: []
-        }
+    })
+
+    return {
+        total: items.length,
+        borrowedCount,
+        availableCount,
+        maintenanceCount,
+        items
     }
 }
 
@@ -268,135 +177,88 @@ export async function getEquipmentInventorySummary(): Promise<EquipmentInventory
  * Fetch prioritized action queues for staff:
  * 1. Pending loan requests (need approval)
  * 2. Today's reservation pickups or active reservations
- * 3. Overdue loans watchlist
+ * Overdue items arrive with the dashboard counts.
  */
-export async function getStaffActionQueues(): Promise<StaffActionQueues> {
-    try {
-        const supabase = await createClient()
-        const now = new Date()
-        const todayStr = now.toISOString().split('T')[0]
+export async function getStaffActionQueues(): Promise<Omit<StaffActionQueues, 'overdueLoans'>> {
+    const supabase = await createClient()
+    const [pendingLoansRes, reservationsRes] = await Promise.all([
+        // 1. Pending loans
+        supabase
+            .from('loanRequests')
+            .select(`
+                id,
+                start_date,
+                end_date,
+                return_time,
+                reason,
+                created_at,
+                profiles!fk_loanrequests_profiles(id, first_name, last_name, phone_number, user_id, email, user_type),
+                equipment(id, name, equipment_number, images)
+            `)
+            .eq('status', 'pending')
+            .order('created_at', { ascending: false })
+            .limit(6),
 
-        const [pendingLoansRes, reservationsRes, overdueLoansRes] = await Promise.all([
-            // 1. Pending loans
-            supabase
-                .from('loanRequests')
-                .select(`
-                    id,
-                    start_date,
-                    end_date,
-                    return_time,
-                    reason,
-                    created_at,
-                    profiles!fk_loanrequests_profiles(id, first_name, last_name, phone_number, user_id, email, user_type),
-                    equipment(id, name, equipment_number, images)
-                `)
-                .eq('status', 'pending')
-                .order('created_at', { ascending: false })
-                .limit(6),
+        // 2. Active reservations that are pending or ready/approved for today
+        supabase
+            .from('reservations')
+            .select(`
+                id,
+                user_id,
+                start_date,
+                end_date,
+                pickup_time,
+                return_time,
+                status,
+                created_at,
+                equipment(id, name, equipment_number)
+            `)
+            .in('status', ['pending', 'approved', 'ready'])
+            .order('start_date', { ascending: true })
+            .limit(6),
 
-            // 2. Active reservations that are pending or ready/approved for today
-            supabase
-                .from('reservations')
-                .select(`
-                    id,
-                    user_id,
-                    start_date,
-                    end_date,
-                    pickup_time,
-                    return_time,
-                    status,
-                    created_at,
-                    equipment(id, name, equipment_number)
-                `)
-                .in('status', ['pending', 'approved', 'ready'])
-                .order('start_date', { ascending: true })
-                .limit(6),
+    ])
+    if (pendingLoansRes.error) throw pendingLoansRes.error
+    if (reservationsRes.error) throw reservationsRes.error
 
-            // 3. Overdue loans
-            supabase
-                .from('loanRequests')
-                .select(`
-                    id,
-                    start_date,
-                    end_date,
-                    profiles!fk_loanrequests_profiles(id, first_name, last_name, phone_number, email, user_id),
-                    equipment(id, name, equipment_number)
-                `)
-                .eq('status', 'approved')
-                .lt('end_date', todayStr)
-                .order('end_date', { ascending: true })
-                .limit(6)
-        ])
+    const pendingLoans = (pendingLoansRes.data || []) as unknown as PendingLoanQueueItem[]
 
-        const pendingLoans = (pendingLoansRes.data || []) as unknown as PendingLoanQueueItem[]
-
-        // Hydrate profiles for reservations
-        const rawReservations = reservationsRes.data || []
-        const resUserIds = Array.from(new Set(rawReservations.map((r: any) => r.user_id).filter(Boolean)))
-        let resProfilesMap = new Map<string, any>()
-        if (resUserIds.length > 0) {
-            const { data: resProfiles } = await supabase
-                .from('profiles')
-                .select('id, first_name, last_name, phone_number, user_id, email, departments(name)')
-                .in('id', resUserIds)
-            if (resProfiles) {
-                resProfilesMap = new Map(resProfiles.map((p: any) => [p.id, p]))
-            }
-        }
-
-        const todayReservations: TodayReservationQueueItem[] = rawReservations.map((r: any) => {
-            const prof = resProfilesMap.get(r.user_id) || null
-            return {
-                id: r.id,
-                start_date: r.start_date,
-                end_date: r.end_date,
-                pickup_time: r.pickup_time,
-                return_time: r.return_time,
-                status: r.status,
-                created_at: r.created_at,
-                profiles: prof ? {
-                    id: prof.id,
-                    first_name: prof.first_name,
-                    last_name: prof.last_name,
-                    phone_number: prof.phone_number,
-                    user_id: prof.user_id,
-                    email: prof.email,
-                    departments: Array.isArray(prof.departments) ? prof.departments[0] : prof.departments
-                } : null,
-                equipment: r.equipment
-            }
-        })
-
-        // Map overdue loans and calculate days_overdue
-        const overdueLoans: OverdueLoanQueueItem[] = (overdueLoansRes.data || []).map((loan: any) => {
-            const endDate = new Date(loan.end_date)
-            const diffTime = Math.max(0, now.getTime() - endDate.getTime())
-            const daysOverdue = Math.max(1, Math.ceil(diffTime / (1000 * 60 * 60 * 24)))
-
-            return {
-                id: loan.id,
-                start_date: loan.start_date,
-                end_date: loan.end_date,
-                days_overdue: daysOverdue,
-                profiles: loan.profiles,
-                equipment: loan.equipment
-            }
-        })
-
-        return {
-            pendingLoans,
-            todayReservations,
-            overdueLoans
-        }
-    } catch (e: any) {
-        if (e?.digest === 'DYNAMIC_SERVER_USAGE') {
-            throw e
-        }
-        console.error('[getStaffActionQueues] Error:', e)
-        return {
-            pendingLoans: [],
-            todayReservations: [],
-            overdueLoans: []
+    // Hydrate profiles for reservations
+    const rawReservations = reservationsRes.data || []
+    const resUserIds = Array.from(new Set(rawReservations.map((r: any) => r.user_id).filter(Boolean)))
+    let resProfilesMap = new Map<string, any>()
+    if (resUserIds.length > 0) {
+        const { data: resProfiles } = await supabase
+            .from('profiles')
+            .select('id, first_name, last_name, phone_number, user_id, email, departments(name)')
+            .in('id', resUserIds)
+        if (resProfiles) {
+            resProfilesMap = new Map(resProfiles.map((p: any) => [p.id, p]))
         }
     }
+
+    const todayReservations: TodayReservationQueueItem[] = rawReservations.map((r: any) => {
+        const prof = resProfilesMap.get(r.user_id) || null
+        return {
+            id: r.id,
+            start_date: r.start_date,
+            end_date: r.end_date,
+            pickup_time: r.pickup_time,
+            return_time: r.return_time,
+            status: r.status,
+            created_at: r.created_at,
+            profiles: prof ? {
+                id: prof.id,
+                first_name: prof.first_name,
+                last_name: prof.last_name,
+                phone_number: prof.phone_number,
+                user_id: prof.user_id,
+                email: prof.email,
+                departments: Array.isArray(prof.departments) ? prof.departments[0] : prof.departments
+            } : null,
+            equipment: r.equipment
+        }
+    })
+
+    return { pendingLoans, todayReservations }
 }

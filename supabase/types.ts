@@ -178,6 +178,7 @@ export interface Database {
                     return_condition: string | null
                     return_notes: string | null
                     approved_by: string | null
+                    rejected_by: string | null
                     rejection_reason: string | null
                     status: 'pending' | 'approved' | 'rejected' | 'returned'
                     reason: string | null
@@ -195,6 +196,7 @@ export interface Database {
                     return_condition?: string | null
                     return_notes?: string | null
                     approved_by?: string | null
+                    rejected_by?: string | null
                     rejection_reason?: string | null
                     status?: 'pending' | 'approved' | 'rejected' | 'returned'
                     reason?: string | null
@@ -212,6 +214,7 @@ export interface Database {
                     return_condition?: string | null
                     return_notes?: string | null
                     approved_by?: string | null
+                    rejected_by?: string | null
                     rejection_reason?: string | null
                     status?: 'pending' | 'approved' | 'rejected' | 'returned'
                     reason?: string | null
@@ -485,6 +488,8 @@ export interface Database {
                     special_loan_summary: Json
                 }[]
             }
+            dashboard_activity: { Args: { p_now?: string }; Returns: Record<string, Json> }
+            dashboard_inventory: { Args: Record<never, never>; Returns: Record<string, Json> }
             get_staff_dashboard_counts: {
                 Args: { p_utc_day: string }
                 Returns: {

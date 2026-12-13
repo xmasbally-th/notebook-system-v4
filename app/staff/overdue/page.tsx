@@ -2,7 +2,8 @@
 
 import AppImage from '@/components/ui/AppImage'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { getSupabaseCredentials } from '@/lib/supabase-helpers'
+import { supabase } from '@/lib/supabase/client'
+import { readAllPages } from '@/lib/data/read-all-pages'
 import { useState, useMemo } from 'react'
 import StaffPageHeader from '@/components/staff/StaffPageHeader'
 import {
@@ -18,30 +19,13 @@ export default function StaffOverduePage() {
     const [searchTerm, setSearchTerm] = useState('')
 
     // Fetch approved loans past their Bangkok return deadline.
-    const { data: overdueLoans, isLoading } = useQuery({
+    const { data: overdueLoans, isLoading, isError, refetch } = useQuery({
         queryKey: ['staff-overdue-loans'],
         staleTime: 30000,
         queryFn: async () => {
-            const { url, key } = getSupabaseCredentials()
-            if (!url || !key) return []
-
-            const { createBrowserClient } = await import('@supabase/ssr')
-            const client = createBrowserClient(url, key)
-            const { data: { session } } = await client.auth.getSession()
-
-            // Fetch all approved loans
-            const response = await fetch(
-                `${url}/rest/v1/loanRequests?status=eq.approved&select=*,profiles!fk_loanrequests_profiles(first_name,last_name,email,phone_number),equipment(name,equipment_number,images)&order=end_date.asc`,
-                {
-                    headers: {
-                        'apikey': key,
-                        'Authorization': `Bearer ${session?.access_token || key}`
-                    }
-                }
-            )
-            if (!response.ok) return []
-
-            const loans = await response.json()
+            const loans = await readAllPages((from, to) => supabase.from('loanRequests')
+                .select('id, end_date, return_time, last_reminder_at, profiles!fk_loanrequests_profiles(first_name,last_name,email,phone_number), equipment(name,equipment_number,images)', { count: 'exact' })
+                .eq('status', 'approved').order('end_date').order('id').range(from, to))
             const now = new Date()
             return loans.filter((loan: any) => getLoanDaysOverdue(loan, now) > 0)
         }
@@ -65,7 +49,7 @@ export default function StaffOverduePage() {
         }
     })
 
-    // Filter overdue loans
+    // Search overdue loans
     const filteredLoans = useMemo(() => {
         if (!overdueLoans) return []
         return overdueLoans.filter((loan: any) => {
@@ -122,6 +106,13 @@ export default function StaffOverduePage() {
     }
 
     const now = new Date()
+
+    if (isError) return (
+        <div role="alert">
+            อ่านรายการเกินกำหนดไม่สำเร็จ
+            <button type="button" className="ml-3 underline" onClick={() => void refetch()}>ลองอีกครั้ง</button>
+        </div>
+    )
 
     return (
         <div className="space-y-6">

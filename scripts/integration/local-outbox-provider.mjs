@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createClient } from '@supabase/supabase-js';
-import { fixtureOrigin, loadFixture, requestWorker } from './local-fixture.mjs';
+import { fixtureOrigin, loadFixture, requestApp } from './local-fixture.mjs';
 
 const [fixturePath, metadataPath] = process.argv.slice(2);
 const fixture = loadFixture(fixturePath);
@@ -12,9 +12,7 @@ const { API_URL, SERVICE_ROLE_KEY } = JSON.parse(readFileSync(metadataPath, 'utf
 assert.equal(API_URL, fixtureOrigin);
 assert.ok(SERVICE_ROLE_KEY, 'Local service key required');
 
-const secretLine = readFileSync(new URL('../../.dev.vars', import.meta.url), 'utf8')
-    .split(/\r?\n/).find(line => line.startsWith('NOTIFICATION_OUTBOX_SECRET='));
-const secret = secretLine?.slice('NOTIFICATION_OUTBOX_SECRET='.length).trim();
+const secret = process.env.NOTIFICATION_OUTBOX_SECRET;
 assert.ok(secret, 'Local dispatcher secret required');
 
 const db = createClient(fixtureOrigin, SERVICE_ROLE_KEY, {
@@ -58,34 +56,23 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 
 async function drain() {
-    const response = await requestWorker('/api/internal/notification-outbox', {
+    const response = await requestApp('/api/internal/notification-outbox', {
         method: 'POST', headers: { authorization: 'Bearer ' + secret },
     });
     assert.equal(response.status, 200, 'Outbox dispatcher should run');
     return response.json();
 }
 
-async function triggerSchedule() {
-    const response = await requestWorker('/cdn-cgi/local/scheduled?format=json&cron=*+*+*+*+*');
-    assert.equal(response.status, 200, 'Local Worker should invoke the Cron Trigger');
-    const result = await response.json();
-    assert.equal(result.outcome, 'ok', 'Cron Trigger should dispatch the outbox');
+async function triggerSchedule(expected) {
+    const cron = process.env.CRON_SECRET;
+    assert.ok(cron && cron !== secret, 'Set a separate local CRON_SECRET');
+    const response = await requestApp('/api/cron/notification-outbox', { headers: { authorization: 'Bearer ' + cron } });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).completed, expected);
 }
 
-let fixtureEventId;
-try {
-    const fixtureWebhook = 'http://127.0.0.1:' + server.address().port + '/synthetic-discord';
-    const { data: setup } = await checked(db.from('system_config').update({
-        discord_webhook_url: fixtureWebhook,
-        discord_notifications_enabled: true,
-        notification_settings: {
-            ...original.notification_settings,
-            loan_returned: { discord: true, welpru: false, admin_welpru: false },
-        },
-    }).eq('id', 1).select('discord_webhook_url,discord_notifications_enabled').single(), 'Set the loopback webhook');
-    assert.equal(setup.discord_webhook_url, fixtureWebhook);
-    assert.equal(setup.discord_notifications_enabled, true);
-
+const events = [];
+async function enqueueReturn() {
     const equipmentId = randomUUID();
     const loanId = randomUUID();
     await checked(db.from('equipment').insert({
@@ -109,7 +96,24 @@ try {
         db.from('notification_events').select('id').eq('target_id', loanId).single(),
         'Read synthetic delivery event',
     );
-    fixtureEventId = event.id;
+    events.push(event.id);
+    return event.id;
+}
+
+try {
+    const fixtureWebhook = 'http://127.0.0.1:' + server.address().port + '/synthetic-discord';
+    const { data: setup } = await checked(db.from('system_config').update({
+        discord_webhook_url: fixtureWebhook,
+        discord_notifications_enabled: true,
+        notification_settings: {
+            ...original.notification_settings,
+            loan_returned: { discord: true, welpru: false, admin_welpru: false },
+        },
+    }).eq('id', 1).select('discord_webhook_url,discord_notifications_enabled').single(), 'Set the loopback webhook');
+    assert.equal(setup.discord_webhook_url, fixtureWebhook);
+    assert.equal(setup.discord_notifications_enabled, true);
+
+    const eventId = await enqueueReturn();
     const first = await drain();
     assert.equal(first.claimed, 1);
     assert.equal(first.retried, 1);
@@ -122,11 +126,11 @@ try {
 
     await checked(db.from('notification_deliveries').update({
         available_at: new Date(Date.now() - 1000).toISOString(),
-    }).eq('event_id', event.id), 'Advance only the synthetic retry');
+    }).eq('event_id', eventId), 'Advance only the synthetic retry');
 
-    await triggerSchedule();
+    await triggerSchedule(1);
     const { data: delivered } = await checked(db.from('notification_deliveries')
-        .select('completed_at,attempts,dead_at').eq('event_id', event.id).single(), 'Read delivered webhook state');
+        .select('completed_at,attempts,dead_at').eq('event_id', eventId).single(), 'Read delivered webhook state');
     assert.ok(delivered.completed_at);
     assert.equal(delivered.attempts, 2);
     assert.equal(delivered.dead_at, null);
@@ -134,13 +138,23 @@ try {
     assert.equal((await drain()).claimed, 0, 'Completed job must not be claimed again');
     assert.equal(posts, 2);
 
-    console.log('Local provider integration passed: HTTP 503, persisted backoff, Cron Trigger, HTTP 204, no repeat.');
+    // A backlog larger than two batches must finish in one scheduled request.
+    const batch = [];
+    for (let i = 0; i < 12; i++) batch.push(await enqueueReturn());
+    await triggerSchedule(batch.length);
+    const { data: rows } = await checked(db.from('notification_deliveries')
+        .select('completed_at,attempts,dead_at').in('event_id', batch), 'Read backlog delivery state');
+    assert.equal(rows.length, batch.length);
+    assert.ok(rows.every(row => row.completed_at && row.attempts === 1 && !row.dead_at));
+    assert.equal((await drain()).claimed, 0);
+    assert.equal(posts, 2 + batch.length);
+    console.log('Local provider integration passed. Retry, backoff and 12 queued returns verified.');
 } finally {
     server.close();
     await checked(db.from('system_config').update(original).eq('id', 1), 'Restore synthetic provider settings');
-    if (fixtureEventId) {
+    if (events.length) {
         await checked(db.from('notification_deliveries').update({
             dead_at: new Date().toISOString(), lease_token: null, lease_until: null,
-        }).eq('event_id', fixtureEventId).is('completed_at', null).is('dead_at', null), 'Discard only an unfinished synthetic delivery');
+        }).in('event_id', events).is('completed_at', null).is('dead_at', null), 'Discard only an unfinished synthetic delivery');
     }
 }
