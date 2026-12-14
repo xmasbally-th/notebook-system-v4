@@ -99,6 +99,32 @@ test('Turnstile must confirm success on a successful HTTP response before any pr
     }
 })
 
+test('a corrected application needs a fresh Turnstile response and only requests the type once', async () => {
+    const used = new Set()
+    const { actions, calls } = await fixture({ status: 'pending', user_type: null }, {
+        verify: (_url, { body }) => {
+            const token = body.get('response')
+            const success = Boolean(token) && !used.has(token)
+            used.add(token)
+            return Response.json({ success })
+        }
+    })
+    const form = registrationForm()
+    form.set('phone', '123')
+    const invalid = await actions.completeRegistrationAction({}, form)
+    assert.match(invalid.error, /10 หลัก/)
+    form.set('phone', '0801234567')
+    const duplicate = await actions.completeRegistrationAction(invalid, form)
+    assert.match(duplicate.error, /Security Check Failed/)
+    assert.equal(calls.length, 0)
+    form.set('cf-turnstile-response', 'second-verification')
+    const saved = await actions.completeRegistrationAction(duplicate, form)
+    assert.deepEqual(saved, { success: true, next: 'pending-approval' })
+    assert.deepEqual(calls.map(call => call.operation), ['contact', 'rpc'])
+    assert.equal(calls[1].parameters.p_user_type, 'student')
+    assert.ok(!('user_type' in calls[0].fields))
+})
+
 test('a new applicant submits contact data and requests approval without writing an effective type', async t => {
     t.mock.method(console, 'warn', () => {})
     const { actions, calls } = await fixture({ status: 'pending', user_type: null, pending_user_type: null })
