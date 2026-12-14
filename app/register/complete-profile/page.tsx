@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useActionState } from 'react'
+import { startTransition, useState, useEffect, useActionState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { getSupabaseBrowserClient, getSupabaseCredentials } from '@/lib/supabase-helpers'
 import { Loader2 } from 'lucide-react'
@@ -19,6 +19,7 @@ export default function CompleteProfilePage() {
     const router = useRouter()
     const [departments, setDepartments] = useState<Department[]>([])
     const [turnstileToken, setTurnstileToken] = useState('')
+    const [challengeKey, setChallengeKey] = useState(0)
     const [typeProfile, setTypeProfile] = useState<BorrowerTypeProfile | null>(null)
     const [loadError, setLoadError] = useState('')
 
@@ -32,6 +33,17 @@ export default function CompleteProfilePage() {
     const [departmentId, setDepartmentId] = useState('')
 
     const [state, formAction, isPending] = useActionState(completeRegistrationAction, initialState)
+
+    function handleSubmit(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault()
+        if (!typeProfile || !turnstileToken || isPending) return
+
+        // Keep the form values, but never submit a consumed Turnstile token again.
+        const data = new FormData(event.currentTarget)
+        setTurnstileToken('')
+        setChallengeKey(key => key + 1)
+        startTransition(() => formAction(data))
+    }
 
     // Fetch initial data
     useEffect(() => {
@@ -130,7 +142,7 @@ export default function CompleteProfilePage() {
 
             <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
                 <div className="bg-white py-8 px-4 shadow sm:rounded-lg sm:px-10">
-                    <form className="space-y-6" action={formAction}>
+                    <form className="space-y-6" method="post" onSubmit={handleSubmit}>
 
                         {/* Error Message */}
                         {(state.error || loadError) && (
@@ -258,8 +270,13 @@ export default function CompleteProfilePage() {
                         <div>
                             <div className="mb-4 flex justify-center">
                                 <Turnstile
+                                    key={challengeKey}
                                     sitekey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || ''}
+                                    responseField={false}
                                     onVerify={token => setTurnstileToken(token)}
+                                    onExpire={() => setTurnstileToken('')}
+                                    onTimeout={() => setTurnstileToken('')}
+                                    onError={() => setTurnstileToken('')}
                                 />
                                 <input type="hidden" name="cf-turnstile-response" value={turnstileToken} />
                             </div>
