@@ -1,6 +1,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
+import { requireAdmin } from '@/lib/auth-guard'
 import { sendWeLPRUNotification, sendWeLPRUGroupBroadcast } from '@/lib/notifications'
 import { revalidatePath } from 'next/cache'
 
@@ -12,27 +13,10 @@ export async function sendManualNotification(params: {
     body: string
     link?: string
 }) {
-    const invocationId = `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-    console.log(`[sendManualNotification] Invoked: id=${invocationId}, type=${params.type}, userIds=${params.userIds?.join(',')}`)
+    const { error } = await requireAdmin()
+    if (error) return { success: false, error }
+
     try {
-        const supabase = await createClient()
-        const { data: { session } } = await supabase.auth.getSession()
-
-        if (!session?.user?.id) {
-            return { success: false, error: 'Unauthorized' }
-        }
-
-        // Verify admin
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('role')
-            .eq('id', session.user.id)
-            .single()
-
-        if (profile?.role !== 'admin') {
-            return { success: false, error: 'Permission denied' }
-        }
-
         if (params.type === 'group' && params.targetGroup) {
             const res = await sendWeLPRUGroupBroadcast({
                 targetGroup: params.targetGroup,
@@ -77,25 +61,11 @@ function maskSensitiveFields(config: any) {
 }
 
 export async function getSystemConfigForAdmin() {
+    const { error } = await requireAdmin()
+    if (error) return { success: false, error, data: null }
+
     try {
         const supabase = await createClient()
-        const { data: { session } } = await supabase.auth.getSession()
-
-        if (!session?.user?.id) {
-            return { success: false, error: 'Unauthorized', data: null }
-        }
-
-        // Verify admin
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('role')
-            .eq('id', session.user.id)
-            .single()
-
-        if (profile?.role !== 'admin') {
-            return { success: false, error: 'Permission denied', data: null }
-        }
-
         const { data, error } = await supabase
             .from('system_config')
             .select('*')
@@ -115,25 +85,11 @@ export async function getSystemConfigForAdmin() {
 }
 
 export async function updateSystemConfigAction(updates: any) {
+    const { error } = await requireAdmin()
+    if (error) return { success: false, error }
+
     try {
         const supabase = await createClient()
-        const { data: { session } } = await supabase.auth.getSession()
-
-        if (!session?.user?.id) {
-            return { success: false, error: 'Unauthorized' }
-        }
-
-        // Verify admin
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('role')
-            .eq('id', session.user.id)
-            .single()
-
-        if (profile?.role !== 'admin') {
-            return { success: false, error: 'Permission denied' }
-        }
-
         // Filter out masked values
         const cleanUpdates = { ...updates }
         const sensitiveKeys = [
@@ -175,25 +131,10 @@ export async function updateSystemConfigAction(updates: any) {
 }
 
 export async function triggerDailyAutomationAction() {
+    const { error } = await requireAdmin()
+    if (error) return { success: false, error }
+
     try {
-        const supabase = await createClient()
-        const { data: { session } } = await supabase.auth.getSession()
-
-        if (!session?.user?.id) {
-            return { success: false, error: 'Unauthorized' }
-        }
-
-        // Verify admin
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('role')
-            .eq('id', session.user.id)
-            .single()
-
-        if (profile?.role !== 'admin') {
-            return { success: false, error: 'Permission denied' }
-        }
-
         const { runDailyAutomation } = await import('@/lib/cron/dailyAutomation')
         const result = await runDailyAutomation()
 
