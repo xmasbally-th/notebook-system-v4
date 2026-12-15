@@ -9,25 +9,26 @@ import { BORROWER_TYPE_LABELS, isBorrowerType, type BorrowerType } from '@/lib/b
 
 // Verify Cloudflare Turnstile Token
 async function verifyTurnstileToken(token: string) {
-    const secretKey = process.env.TURNSTILE_SECRET_KEY
-    if (!secretKey?.trim() || !token?.trim()) return false
+    const secretKey = process.env.TURNSTILE_SECRET_KEY?.trim()
+    if (!secretKey || !token.trim()) return false
 
-    const ip = (await headers()).get('x-forwarded-for') || '127.0.0.1'
+    const ip = (await headers()).get('x-forwarded-for')?.split(',')[0].trim()
     const formData = new FormData()
     formData.append('secret', secretKey)
     formData.append('response', token)
-    formData.append('remoteip', ip)
+    if (ip) formData.append('remoteip', ip)
 
     try {
         const result = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
             method: 'POST',
             body: formData,
+            signal: AbortSignal.timeout(8000),
         })
-
+        if (!result.ok) return false
         const outcome = await result.json()
-        return result.ok && outcome.success === true
-    } catch (e) {
-        console.error('Turnstile verification failed:', e)
+        return outcome?.success === true
+    } catch {
+        console.error('Turnstile verification failed')
         return false
     }
 }
