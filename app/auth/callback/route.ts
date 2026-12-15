@@ -1,12 +1,7 @@
-
-// Actually for Route Handlers in App Router with Cookie Auth, we need specific setup.
-// But since we are using client-side auth mostly, let's see. 
-// Standard Next.js + Supabase SSR pattern:
-
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
-import { getAuthReturnPath, withAuthReturn } from '@/lib/auth-return'
+import { getAuthReturnPath, isOAuthVerifierCookie, withAuthReturn } from '@/lib/auth-return'
 
 function redirectWithinApp(path: string) {
     return new NextResponse(null, { status: 307, headers: { Location: path, 'Cache-Control': 'no-store' } })
@@ -25,7 +20,11 @@ export async function GET(request: Request) {
             {
                 cookies: {
                     getAll() {
-                        return cookieStore.getAll()
+                        // Do not let the SDK refresh a previous session alongside the code exchange.
+                        // Keep chunk names so it can remove obsolete cookies when the exchange succeeds.
+                        return cookieStore.getAll().map(({ name, value }) => ({
+                            name, value: isOAuthVerifierCookie(name) ? value : '',
+                        }))
                     },
                     setAll(values) {
                         values.forEach(({ name, value, options }) => cookieStore.set(name, value, options))

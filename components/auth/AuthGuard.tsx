@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 import { getSupabaseBrowserClient, getSupabaseCredentials } from '@/lib/supabase-helpers'
 import Loading from '@/components/ui/Loading'
-import { getAuthReturnPath, withAuthReturn } from '@/lib/auth-return'
+import { getSessionReturnPath, withAuthReturn } from '@/lib/auth-return'
 
 type Profile = {
     id: string
@@ -107,17 +107,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
             }
 
             const data = await response.json()
-            const profileData = data?.[0] as Profile | null
-
-            // Update cache
-            if (profileData) {
-                profileCacheRef.current = {
-                    data: profileData,
-                    timestamp: now
-                }
-            }
-
-            return profileData
+            return data?.[0] ?? null
         } catch (err: any) {
             // Handle abort error silently
             if (err?.name === 'AbortError') {
@@ -157,6 +147,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     useEffect(() => {
         let isMounted = true
         let profileLookup = 0
+        let userId: string | null = null
         const client = getSupabaseClient()
 
         // Listen for auth changes
@@ -167,11 +158,20 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
                     const lookup = ++profileLookup
 
                     if (event === 'SIGNED_OUT') {
+                        userId = null
                         setProfile(null)
                         setAuthState('unauthenticated')
-                        clearProfileCache()
+                        profileCacheRef.current = null
+                        queryClient.clear()
                     } else if (session?.user) {
                         const id = session.user.id
+                        if (userId && userId !== id) {
+                            // Another tab switched accounts. Recheck this URL on the server.
+                            queryClient.clear()
+                            window.location.reload()
+                            return
+                        }
+                        userId = id
                         setProfile(current => current?.id === id ? current : null)
                         setAuthState('authenticated')
 
@@ -181,7 +181,11 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
                         }
 
                         void fetchProfile(id, session.access_token).then(userProfile => {
-                            if (isMounted && lookup === profileLookup) setProfile(userProfile)
+                            if (!isMounted || lookup !== profileLookup) return
+                            if (userProfile && userProfile !== profileCacheRef.current?.data) {
+                                profileCacheRef.current = { data: userProfile, timestamp: Date.now() }
+                            }
+                            setProfile(userProfile)
                         })
                     } else if (event === 'INITIAL_SESSION' && !session) {
                         // If initial session check finishes and there's no session
@@ -200,7 +204,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
         return () => {
             isMounted = false
         }
-    }, [fetchProfile, clearProfileCache])
+    }, [fetchProfile, clearProfileCache, queryClient])
 
     // Handle redirects based on auth and profile state
     useEffect(() => {
@@ -210,15 +214,14 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
         const isPublicPath = matchesPath(PUBLIC_PATHS)
         const isPendingPath = matchesPath(PENDING_PATHS)
         const isSetupPath = matchesPath(SETUP_PATHS)
-        const isEquipmentPath = pathname.startsWith('/equipment')
+        const returnPath = getSessionReturnPath(window.location)
 
         // 1. Unauthenticated users handling
         if (authState === 'unauthenticated') {
-            if (!isPublicPath && !isEquipmentPath) {
-                // Protect private routes
-                handleRedirect('/login')
+            if (!isPublicPath) {
+                handleRedirect(withAuthReturn('/login', returnPath))
             }
-            return // Allow browsing public/equipment paths if not logged in
+            return
         }
 
         // 2. Authenticated users handling
@@ -235,9 +238,14 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
             // 1. If pending or rejected, redirect to pending-approval
             if (isPending || isRejected) {
                 if (!isPendingPath && !isSetupPath) {
-                    const current = new URLSearchParams(window.location.search).get('redirect')
-                    handleRedirect(withAuthReturn('/pending-approval', current))
+                    handleRedirect(withAuthReturn('/pending-approval', returnPath))
                 }
+                return
+            }
+
+            // A sign-in from another tab can finish while this tab is waiting at login.
+            if (isApproved && pathname === '/login') {
+                window.location.replace(returnPath || '/')
                 return
             }
 
@@ -246,7 +254,6 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
             
             // 3. If approved and profile complete, but on pending/setup page, redirect to home
             if (isApproved && isProfileComplete && (isPendingPath || isSetupPath)) {
-                const returnPath = getAuthReturnPath(new URLSearchParams(window.location.search).get('redirect'))
                 handleRedirect(returnPath || '/')
                 return
             }
@@ -278,18 +285,9 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
         }
     }, [authState, profile, pathname, matchesPath, handleRedirect])
 
-    // Show loading spinner during initial load — but NOT for public/equipment pages
-    if (authState === 'loading') {
-        // P2: Let public/equipment pages render immediately without waiting for auth
-        const isPublicPath = PUBLIC_PATHS.some(p =>
-            p === '/' ? pathname === '/' : pathname.startsWith(p)
-        )
-        const isEquipmentPath = pathname.startsWith('/equipment')
-
-        if (isPublicPath || isEquipmentPath) {
-            return <>{children}</>
-        }
-
+    // Hide stale private forms immediately on sign-out, including a sign-out in another tab.
+    if (authState !== 'authenticated' && !matchesPath(PUBLIC_PATHS) &&
+        !(authState === 'loading' && pathname.startsWith('/equipment'))) {
         return (
             <div className="min-h-screen flex items-center justify-center bg-gray-50">
                 <Loading text="กำลังตรวจสอบสิทธิ์…" />

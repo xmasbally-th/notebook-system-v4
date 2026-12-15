@@ -5,13 +5,14 @@ import Link from 'next/link'
 import Image from 'next/image'
 import dynamic from 'next/dynamic'
 import { Laptop, LogIn, LogOut, User, Menu, X, Package, Monitor, HelpCircle, Camera } from 'lucide-react'
-import { createBrowserClient } from '@supabase/ssr'
+import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState, useTransition } from 'react'
 import UserNotificationBell from '@/components/ui/UserNotificationBell'
 import { useSystemConfig } from '@/hooks/useSystemConfig'
 import ThemeToggle from '@/components/ThemeToggle'
 import { getSupabaseBrowserClient } from '@/lib/supabase-helpers'
+import { getSessionReturnPath, withAuthReturn } from '@/lib/auth-return'
 
 const BorrowerEquipmentScanner = dynamic(
     () => import('@/components/equipment/BorrowerEquipmentScanner'),
@@ -19,7 +20,7 @@ const BorrowerEquipmentScanner = dynamic(
 )
 
 export default function Header() {
-    const [user, setUser] = useState<any>(null)
+    const [user, setUser] = useState<Session['user'] | null>(null)
     const [accessToken, setAccessToken] = useState<string | null>(null)
     const [isMenuOpen, setIsMenuOpen] = useState(false)
     const [isScannerOpen, setIsScannerOpen] = useState(false)
@@ -29,14 +30,13 @@ export default function Header() {
 
 
     useEffect(() => {
-        const checkUser = async () => {
-            const client = getSupabaseBrowserClient()
-            if (!client) return
-            const { data: { session } } = await client.auth.getSession()
+        const client = getSupabaseBrowserClient()
+        if (!client) return
+        const { data: { subscription } } = client.auth.onAuthStateChange((_event: AuthChangeEvent, session: Session | null) => {
             setUser(session?.user || null)
             setAccessToken(session?.access_token || null)
-        }
-        checkUser()
+        })
+        return () => subscription.unsubscribe()
     }, [])
 
     const handleSignOut = async () => {
@@ -46,7 +46,7 @@ export default function Header() {
         }
         setUser(null)
         setIsMenuOpen(false)
-        router.push('/login')
+        router.replace(withAuthReturn('/login', getSessionReturnPath(window.location)))
         router.refresh()
     }
 

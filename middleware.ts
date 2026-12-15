@@ -1,6 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
-import { getAuthReturnPath, withAuthReturn } from './lib/auth-return'
+import { getSessionReturnPath, isEquipmentLink, isOAuthVerifierCookie, withAuthReturn } from './lib/auth-return'
 
 // Explicitly read env vars at module level for Node.js runtime
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -16,6 +16,8 @@ const STAFF_ROUTES = ['/staff']
 // Default export function - required by Next.js 16 proxy
 export async function middleware(request: NextRequest) {
     const { pathname } = request.nextUrl
+    // The callback exchanges PKCE itself, even if another tab had an expired session.
+    if (pathname === '/auth/callback') return NextResponse.next()
     // These scheduler routes check their own bearer tokens and do not use browser sessions.
     if (['/api/internal/notification-outbox', '/api/cron/daily-tasks', '/api/cron/notification-outbox'].includes(pathname)) {
         return NextResponse.next()
@@ -26,7 +28,9 @@ export async function middleware(request: NextRequest) {
         return result
     }
     const redirect = (destination: string | URL) =>
-        withAuthCookies(NextResponse.redirect(new URL(destination, request.nextUrl.origin)))
+        withAuthCookies(NextResponse.redirect(new URL(destination, request.nextUrl.origin), {
+            headers: { 'Cache-Control': 'private, no-store' },
+        }))
 
     // If env vars are not available, pass through without auth
     if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
@@ -40,7 +44,8 @@ export async function middleware(request: NextRequest) {
         {
             cookies: {
                 getAll() {
-                    return request.cookies.getAll()
+                    // A rejected refresh must not delete a pending Google login in another tab.
+                    return request.cookies.getAll().filter(cookie => !isOAuthVerifierCookie(cookie.name))
                 },
                 setAll(cookiesToSet) {
                     cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
@@ -53,8 +58,16 @@ export async function middleware(request: NextRequest) {
         }
     )
 
-    // Get current user
-    const { data: { user } } = await supabase.auth.getUser()
+    const { data: { user }, error } = await supabase.auth.getUser()
+    if (error && (error.name === 'AuthRetryableFetchError' || error.name === 'AuthUnknownError' ||
+        error.status === 429 || (error.status ?? 0) >= 500)) {
+        // The SDK may stage cookie deletions even for a rate limit. Keep the session for retry.
+        const retry = new NextResponse('ตรวจสอบการเข้าสู่ระบบไม่ได้ชั่วคราว กรุณาลองโหลดหน้านี้อีกครั้ง', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' },
+        })
+        return response.cookies.getAll().some(cookie => cookie.value) ? withAuthCookies(retry) : retry
+    }
 
     // Check route types
     const isPublicRoute = PUBLIC_ROUTES.some(route => {
@@ -67,23 +80,19 @@ export async function middleware(request: NextRequest) {
     const isProfileSetupRoute = PROFILE_SETUP_ROUTES.some(route => pathname.startsWith(route))
     const isAdminRoute = ADMIN_ROUTES.some(route => pathname.startsWith(route))
     const isStaffRoute = STAFF_ROUTES.some(route => pathname.startsWith(route))
-    const isEquipmentLink = /^\/(?:eq|equipment)\/[^/]+$/.test(pathname)
-    const equipmentReturn = isEquipmentLink ? pathname + request.nextUrl.search : null
-    const returnPath = getAuthReturnPath(request.nextUrl.searchParams.get('redirect'))
+    const equipmentLink = isEquipmentLink(pathname)
+    const returnPath = getSessionReturnPath(request.nextUrl)
 
     // If no user and trying to access protected route, redirect to login
-    if (!user && !isPublicRoute && !isPendingRoute) {
-        if (equipmentReturn) return redirect(withAuthReturn('/login', equipmentReturn))
-        const url = request.nextUrl.clone()
-        url.pathname = '/login'
-        return redirect(url)
+    if (!user && !isPublicRoute) {
+        return redirect(withAuthReturn('/login', returnPath))
     }
 
     // If user exists, check profile and status
     if (user) {
         // Redirect logged-in users away from login page
         if (pathname === '/login') {
-            return redirect(returnPath || getAuthReturnPath(request.nextUrl.searchParams.get('next')) || '/')
+            return redirect(returnPath || '/')
         }
 
         // Get user profile for status/role checking (minimal select)
@@ -93,7 +102,7 @@ export async function middleware(request: NextRequest) {
             .eq('id', user.id)
             .maybeSingle()
 
-        if (isEquipmentLink && (profileError || !profile)) {
+        if (equipmentLink && (profileError || !profile)) {
             return withAuthCookies(new NextResponse('ตรวจสอบบัญชีไม่ได้ กรุณาเปิดลิงก์ QR อีกครั้ง', {
                 status: 503,
                 headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -107,7 +116,7 @@ export async function middleware(request: NextRequest) {
             const isAdminUser = profile.role === 'admin'
             const isStaffUser = profile.role === 'staff'
 
-            if (isEquipmentLink && !isApproved) return redirect(withAuthReturn('/pending-approval', equipmentReturn))
+            if (equipmentLink && !isApproved) return redirect(withAuthReturn('/pending-approval', returnPath))
 
             // If pending/rejected, redirect to pending-approval
             if ((isPending || isRejected) && !isPendingRoute && !isProfileSetupRoute) {
