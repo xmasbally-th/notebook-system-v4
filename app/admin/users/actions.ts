@@ -14,6 +14,7 @@ import {
     uuidSchema
 } from '@/lib/schemas'
 import type { AccountStatus, AccountStatusSnapshot } from '@/lib/schemas/profileSchema'
+import { reviewPageSize } from './review'
 
 type NotificationProfile = {
     email: string
@@ -123,6 +124,57 @@ export async function updateUserStatus(
     return { success: true }
 }
 
+// Each RPC commits independently. Preserve input order when matching failures.
+async function inBatches<T, R>(items: T[], apply: (item: T) => Promise<R>) {
+    const results: PromiseSettledResult<Awaited<R>>[] = []
+    for (let start = 0; start < items.length; start += 8) {
+        results.push(...await Promise.allSettled(items.slice(start, start + 8).map(apply)))
+    }
+    return results
+}
+
+type ReviewTarget = { userId: string; requestId: string }
+type ReviewResult = { error: string } | { count: number; failures: { userId: string; error: string }[] }
+const approvalList = reviewBorrowerTypeSchema.pick({ userId: true, requestId: true })
+    .array().min(1).max(reviewPageSize)
+
+async function decideTypes(items: ReviewTarget[], approve: boolean, reason?: string): Promise<ReviewResult> {
+    const { user, error } = await requireAdmin()
+    if (error || !user) return { error: error || 'เฉพาะผู้ดูแลระบบเท่านั้น' }
+
+    const client = createAdminClient()
+    const results = await inBatches(items, async item => {
+        const { data, error } = await client.rpc('review_borrower_type_request', {
+            p_profile_id: item.userId,
+            p_request_id: item.requestId,
+            p_actor_id: user.id,
+            p_approve: approve,
+            p_approve_account: false,
+            p_expected_status: approve ? 'approved' : null,
+            p_reject_reason: reason || null,
+        }).single()
+        if (error?.code === 'PT409') return 'คำขอเปลี่ยนหรือกำลังถูกแก้ไข กรุณาตรวจอีกครั้ง'
+        return error || !data ? 'ตรวจสอบผลไม่ได้ กรุณาโหลดข้อมูลใหม่' : null
+    })
+    const failures = results.flatMap((result, i) => {
+        const message = result.status === 'fulfilled' ? result.value : 'ตรวจสอบผลไม่ได้ กรุณาโหลดข้อมูลใหม่'
+        return message ? [{ userId: items[i].userId, error: message }] : []
+    })
+    revalidateAccountLists()
+    return { count: items.length - failures.length, failures }
+}
+
+export async function approveBorrowerTypeRequests(requests: ReviewTarget[]): Promise<ReviewResult> {
+    const parsed = approvalList.safeParse(requests)
+    if (!parsed.success) return { error: 'รายการคำขอไม่ถูกต้อง' }
+    const items = parsed.data
+    if (new Set(items.map(item => item.userId.toLowerCase())).size !== items.length ||
+        new Set(items.map(item => item.requestId.toLowerCase())).size !== items.length) {
+        return { error: 'มีผู้ใช้หรือคำขอซ้ำในรายการที่เลือก' }
+    }
+    return decideTypes(items, true)
+}
+
 export async function reviewBorrowerTypeRequest(
     userId: string,
     requestId: string,
@@ -132,19 +184,9 @@ export async function reviewBorrowerTypeRequest(
     const parsed = reviewBorrowerTypeSchema.safeParse({ userId, requestId, decision, rejectReason })
     if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'ข้อมูลไม่ถูกต้อง' }
 
-    const { user, error: authError } = await requireAdmin()
-    if (authError || !user) return { error: authError || 'เฉพาะผู้ดูแลระบบเท่านั้น' }
-
-    const { error } = await createAdminClient().rpc('review_borrower_type_request', {
-        p_profile_id: parsed.data.userId,
-        p_request_id: parsed.data.requestId,
-        p_actor_id: user.id,
-        p_approve: parsed.data.decision === 'approve',
-        p_approve_account: false,
-        p_reject_reason: parsed.data.rejectReason || null,
-    }).single()
-    if (error) return { error: error.message }
-    revalidateAccountLists()
+    const result = await decideTypes([parsed.data], parsed.data.decision === 'approve', parsed.data.rejectReason)
+    if ('error' in result) return { error: result.error }
+    if (result.failures.length) return { error: result.failures[0].error }
     return { success: true }
 }
 
@@ -199,21 +241,17 @@ export async function updateMultipleUserStatus(
     const updated: NotificationProfile[] = []
     const failures: { userId: string; error: string }[] = []
     const actor = { id: user.id, role: profile.role }
-    const batchSize = 8
-    for (let start = 0; start < parsed.data.accounts.length; start += batchSize) {
-        const items = parsed.data.accounts.slice(start, start + batchSize)
-        const results = await Promise.allSettled(items.map(account => applyAccountStatus(client, account, newStatus, actor)))
-        results.forEach((result, i) => {
-            if (result.status === 'fulfilled' && result.value.user) {
-                updated.push(result.value.user)
-            } else {
-                failures.push({
-                    userId: items[i].userId,
-                    error: result.status === 'fulfilled' ? result.value.error || staleAccount : 'ไม่สามารถบันทึกผลได้',
-                })
-            }
-        })
-    }
+    const results = await inBatches(parsed.data.accounts, account => applyAccountStatus(client, account, newStatus, actor))
+    results.forEach((result, i) => {
+        if (result.status === 'fulfilled' && result.value.user) {
+            updated.push(result.value.user)
+        } else {
+            failures.push({
+                userId: parsed.data.accounts[i].userId,
+                error: result.status === 'fulfilled' ? result.value.error || staleAccount : 'ไม่สามารถบันทึกผลได้',
+            })
+        }
+    })
 
     await notifyAccountStatus(updated, newStatus, user.email, true)
     revalidateAccountLists()

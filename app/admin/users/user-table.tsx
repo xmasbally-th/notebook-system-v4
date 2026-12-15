@@ -95,8 +95,8 @@ function BorrowerTypeDetails({ user }: { user: User }) {
 }
 
 export default function UserTable({
-    users, departments, isStaffMode = false, typeReviewQueue = false,
-}: { users: User[]; departments: Department[]; isStaffMode?: boolean; typeReviewQueue?: boolean }) {
+    users, departments, isStaffMode = false,
+}: { users: User[]; departments: Department[]; isStaffMode?: boolean }) {
     const router = useRouter()
     const toast = useToast()
     const [loading, setLoading] = useState<string | null>(null)
@@ -187,10 +187,9 @@ export default function UserTable({
 
     // Calculate paginated users
     const paginatedUsers = useMemo(() => {
-        if (typeReviewQueue) return filteredUsers
         const startIndex = (currentPage - 1) * pageSize
         return filteredUsers.slice(startIndex, startIndex + pageSize)
-    }, [filteredUsers, currentPage, pageSize, typeReviewQueue])
+    }, [filteredUsers, currentPage, pageSize])
 
     // Reset to page 1 when filters change
     useEffect(() => {
@@ -460,7 +459,7 @@ export default function UserTable({
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                         <input
                             type="text"
-                            placeholder={typeReviewQueue ? 'ค้นหาคำขอในหน้านี้…' : 'ค้นหาผู้ใช้...'}
+                            placeholder="ค้นหาผู้ใช้..."
                             className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm"
                             value={search}
                             onChange={(e) => startTransition(() => setSearch(e.target.value))}
@@ -959,7 +958,7 @@ export default function UserTable({
             </div>
 
             {/* Pagination */}
-            {!typeReviewQueue && filteredUsers.length > 0 && (
+            {filteredUsers.length > 0 && (
                 <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
                     <Pagination
                         currentPage={currentPage}
