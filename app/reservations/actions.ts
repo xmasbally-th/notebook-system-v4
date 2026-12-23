@@ -11,7 +11,7 @@ import { convertReservationSchema, parseReservationFormData } from '@/lib/schema
 import { validateBooking, getInitialStatus, isStaffOrAdmin } from '@/lib/domain'
 import { requireApprovedBorrower, requireStaff } from '@/lib/auth-guard'
 import type { PickupReservationResult } from '@/supabase/types'
-import { getBookingCapacityError, checkBookingWindowAndEvaluation } from '@/lib/domain/borrower-booking-policy'
+import { getBookingWriteError, checkBookingWindowAndEvaluation } from '@/lib/domain/borrower-booking-policy'
 
 export async function submitReservationRequest(formData: FormData) {
     const { supabase, user, profile, error: authError } = await requireApprovedBorrower()
@@ -76,8 +76,8 @@ export async function submitReservationRequest(formData: FormData) {
         .single<{ id: string; equipment: { name: string; equipment_number: string } | null }>()
 
     if (error) {
-        const capacityError = getBookingCapacityError(error)
-        if (capacityError) return { error: capacityError }
+        const bookingError = getBookingWriteError(error)
+        if (bookingError) return { error: bookingError }
         console.error('Reservation error:', error)
         if (error.message.includes('OVERLAP')) {
             return { error: 'ช่วงเวลาที่เลือกซ้อนทับกับการจองอื่น' }

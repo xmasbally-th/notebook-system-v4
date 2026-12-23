@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createJiti } from 'jiti'
 import { createClient } from '@supabase/supabase-js'
 
-const { getBookingPolicy, validateBookingWindow, getBookingCapacityError, readBookingPolicy, readPendingEvaluationCount } =
+const { getBookingPolicy, validateBookingWindow, getBookingWriteError, readBookingPolicy, readPendingEvaluationCount } =
     await createJiti(import.meta.url).import('../../lib/domain/borrower-booking-policy.ts')
 
 const base = {
@@ -71,16 +71,22 @@ test('reservations use Bangkok dates, inclusive days, holidays, hours and config
     assert.equal(validateBookingWindow(policy(), reservation('2026-12-01', '2026-12-01', '13:00', '16:30'), now).ok, true)
 })
 
+test('only the expected availability conflict surfaces its message on both booking forms', () => {
+    const err = { code: 'PT409', details: 'BOOKING_EQUIPMENT_UNAVAILABLE', message: 'Please choose another item' }
+    assert.equal(getBookingWriteError(err), err.message)
+    assert.equal(getBookingWriteError({ ...err, code: '42501' }), null)
+})
+
 test('the borrower sees the authoritative quota and a retry message for invalid capacity configuration', () => {
     const total = { code: 'PT409', details: 'BOOKING_CAPACITY_LOAN_TOTAL', message: 'คุณมีรายการยืมถึงขีดจำกัดแล้ว (สูงสุด 0 รายการ)' }
     const kind = { code: 'PT409', details: 'BOOKING_CAPACITY_LOAN_TYPE', message: 'คุณยืมอุปกรณ์ประเภทนี้ครบจำนวนที่กำหนดแล้ว (สูงสุด 2 รายการ)' }
     const reservation = { code: 'PT409', details: 'BOOKING_CAPACITY_RESERVATION', message: 'คุณมีรายการจองถึงขีดจำกัดแล้ว (สูงสุด 3 รายการ)' }
-    assert.equal(getBookingCapacityError(total), total.message)
-    assert.equal(getBookingCapacityError(kind), kind.message)
-    assert.equal(getBookingCapacityError(reservation), reservation.message)
-    assert.match(getBookingCapacityError({ code: 'PT503', details: 'BOOKING_CAPACITY_CONFIG', message: 'invalid' }), /กรุณาลองใหม่/)
-    assert.equal(getBookingCapacityError({ ...total, code: '42501' }), null)
-    assert.equal(getBookingCapacityError({ ...total, details: 'OTHER' }), null)
+    assert.equal(getBookingWriteError(total), total.message)
+    assert.equal(getBookingWriteError(kind), kind.message)
+    assert.equal(getBookingWriteError(reservation), reservation.message)
+    assert.match(getBookingWriteError({ code: 'PT503', details: 'BOOKING_CAPACITY_CONFIG', message: 'invalid' }), /กรุณาลองใหม่/)
+    assert.equal(getBookingWriteError({ ...total, code: '42501' }), null)
+    assert.equal(getBookingWriteError({ ...total, details: 'OTHER' }), null)
 })
 
 

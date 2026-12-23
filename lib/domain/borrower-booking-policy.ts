@@ -129,13 +129,14 @@ export function validateBookingWindow(policy: BookingPolicy, input: BookingWindo
     return { ok: true, start, end, startDate: startDay.date, endDate: endDay.date, pickupTime, returnTime, durationDays } as const
 }
 
-export function getBookingCapacityError(error: { code: string; details: string | null; message: string }) {
+export function getBookingWriteError(error: { code: string; details: string | null; message: string }) {
     if (error.code === 'PT503' && error.details === 'BOOKING_CAPACITY_CONFIG') {
         return 'ไม่สามารถตรวจสอบจำนวนสิทธิ์ที่เหลือได้ กรุณาลองใหม่'
     }
     if (error.code !== 'PT409') return null
 
     switch (error.details) {
+        case 'BOOKING_EQUIPMENT_UNAVAILABLE':
         case 'BOOKING_CAPACITY_LOAN_TOTAL':
         case 'BOOKING_CAPACITY_LOAN_TYPE':
         case 'BOOKING_CAPACITY_RESERVATION':

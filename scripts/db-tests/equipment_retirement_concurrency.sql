@@ -25,7 +25,8 @@ VALUES ('72000000-0000-4000-8000-000000000001', 'RETIRE-FIRST', 'Retire first'),
        ('72000000-0000-4000-8000-000000000004', 'RETIRE-AUDIT', 'Audit fixture'),
        ('72000000-0000-4000-8000-000000000005', 'RETIRE-NULL', 'Legacy state fixture'),
        ('72000000-0000-4000-8000-000000000006', 'RETIRE-SPECIAL', 'Special-loan fixture'),
-       ('72000000-0000-4000-8000-000000000007', 'RETIRE-REPAIR', 'Damaged return and next pickup fixture');
+       ('72000000-0000-4000-8000-000000000007', 'RETIRE-REPAIR', 'Damaged return and next pickup fixture'),
+       ('72000000-0000-4000-8000-000000000008', 'AVAIL-RACE', 'Concurrent booking fixture');
 -- Pin the before-state for both rollback checks, including on installations defaulting to active.
 UPDATE public.equipment SET status = 'ready' WHERE id = '72000000-0000-4000-8000-000000000004';
 UPDATE public.equipment SET is_active = NULL WHERE id = '72000000-0000-4000-8000-000000000005';
@@ -80,6 +81,9 @@ DECLARE
     special_type CONSTANT uuid := '75000000-0000-4000-8000-000000000001';
     special_id CONSTANT uuid := '76000000-0000-4000-8000-000000000001';
     repaired_item CONSTANT uuid := '72000000-0000-4000-8000-000000000007';
+    changing_item CONSTANT uuid := '72000000-0000-4000-8000-000000000008';
+    booking_table text;
+    detail text;
     damaged_pickup CONSTANT uuid := '73000000-0000-4000-8000-000000000002';
     next_pickup CONSTANT uuid := '73000000-0000-4000-8000-000000000003';
     due_day CONSTANT date := (now() AT TIME ZONE 'Asia/Bangkok')::date + 3;
@@ -103,6 +107,30 @@ BEGIN
     PERFORM dblink_connect('second', 'dbname=' || current_database() || ' application_name=notebook_retirement_second');
     PERFORM dblink_exec('first', 'SET ROLE service_role');
     PERFORM dblink_exec('second', 'SET ROLE service_role');
+
+    -- Let the booking see a ready item, then finish the status change
+    -- only after the booking has started waiting for that same row.
+    FOREACH booking_table IN ARRAY ARRAY['loanRequests', 'reservations'] LOOP
+        PERFORM dblink_exec('first', format('UPDATE public.equipment SET status=''ready'' WHERE id=%L', changing_item));
+        PERFORM dblink_exec('first', 'BEGIN');
+        PERFORM dblink_exec('first', format('UPDATE public.equipment SET status=''maintenance'' WHERE id=%L', changing_item));
+        PERFORM dblink_send_query('second', format(
+            'INSERT INTO public.%I(user_id,equipment_id,status,start_date,end_date)
+             VALUES (%L,%L,''pending'',now(),now()+interval ''1 day'') RETURNING id',
+            booking_table, borrower_id, changing_item));
+        PERFORM pg_temp.wait_for_retirement_lock();
+        PERFORM dblink_exec('first', 'COMMIT');
+        BEGIN
+            PERFORM * FROM dblink_get_result('second') AS result(id uuid);
+            RAISE ASSERT_FAILURE USING MESSAGE = 'Booking ignored committed maintenance state';
+        EXCEPTION WHEN SQLSTATE 'PT409' THEN
+            GET STACKED DIAGNOSTICS detail = PG_EXCEPTION_DETAIL;
+            ASSERT detail = 'BOOKING_EQUIPMENT_UNAVAILABLE';
+        END;
+        PERFORM * FROM dblink_get_result('second') AS result(id uuid);
+    END LOOP;
+    ASSERT NOT EXISTS (SELECT FROM public."loanRequests" WHERE equipment_id=changing_item);
+    ASSERT NOT EXISTS (SELECT FROM public.reservations WHERE equipment_id=changing_item);
 
     PERFORM dblink_exec('first', 'BEGIN');
     SELECT * INTO STRICT outcome FROM dblink('first', format(retire_sql, retired_first, admin_id))

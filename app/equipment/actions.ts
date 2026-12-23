@@ -9,7 +9,7 @@ import { parseLoanFormData } from '@/lib/schemas'
 import { isStaffOrAdmin, validateBooking } from '@/lib/domain'
 import { requireApprovedBorrower } from '@/lib/auth-guard'
 import { verifyCounterToken } from '@/lib/counter-session'
-import { getBookingCapacityError, checkBookingWindowAndEvaluation } from '@/lib/domain/borrower-booking-policy'
+import { getBookingWriteError, checkBookingWindowAndEvaluation } from '@/lib/domain/borrower-booking-policy'
 
 export async function submitLoanRequest(_prevState: unknown, formData: FormData) {
     const { supabase, user, profile, error: authError } = await requireApprovedBorrower()
@@ -79,7 +79,7 @@ export async function submitLoanRequest(_prevState: unknown, formData: FormData)
     const { error } = await supabase.from('loanRequests').insert(insertData)
 
     if (error) {
-        return { error: getBookingCapacityError(error) || `เกิดข้อผิดพลาด: ${error.message}` }
+        return { error: getBookingWriteError(error) || `เกิดข้อผิดพลาด: ${error.message}` }
     }
 
     const formattedReturnTime = cleanReturnTime.slice(0, 5)
